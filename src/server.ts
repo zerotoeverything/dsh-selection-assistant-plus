@@ -13,15 +13,40 @@ import { once } from 'node:events'
 import type { ProviderOption, RouteError, Settings, StateDto } from './contract.js'
 import { PREVIEW_TEXT, ROUTE_PREFIX, type HelperKind } from './contract.js'
 import type { HelperManager } from './helper.js'
-import type { LlmBridge } from './llm.js'
+import type {
+  AskRequest,
+  FollowUpCompressionRequest,
+  FollowUpRequest,
+  FollowUpTurn,
+  LlmBridge,
+  VisionQuestionRequest,
+} from './llm.js'
 import type { PluginLogger } from './log.js'
 import type { SettingsStore } from './settings.js'
 
 /** Largest JSON body accepted on either surface. */
 const MAX_BODY_BYTES = 1024 * 1024
 
+/** Screenshot uploads are base64 JSON; allow a larger one-shot body. */
+const MAX_VISION_BODY_BYTES = 20 * 1024 * 1024
+
 /** Largest selection text forwarded to the model. */
 const MAX_SELECTION_CHARS = 20_000
+
+/** Sanitize the follow-up dialog history sent by the helper. */
+function parseFollowUpHistory(raw: unknown): FollowUpTurn[] {
+  if (!Array.isArray(raw)) return []
+  const turns: FollowUpTurn[] = []
+  for (const entry of raw.slice(-40)) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const role = (entry as { role?: unknown }).role
+    const content = (entry as { content?: unknown }).content
+    if ((role === 'user' || role === 'assistant') && typeof content === 'string' && content.trim() !== '') {
+      turns.push({ role, content: content.slice(0, 24_000) })
+    }
+  }
+  return turns
+}
 
 /** Structural web-server registration used by the settings surface. */
 export interface WebServerLike {
@@ -75,13 +100,13 @@ function fail(res: ServerResponse, status: number, code: string, message: string
 }
 
 /** Read a JSON request body with a byte cap. */
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
     const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer)
     total += buffer.length
-    if (total > MAX_BODY_BYTES) throw new Error('请求体超过 1 MB 上限。')
+    if (total > maxBytes) throw new Error(`请求体超过 ${String(Math.round(maxBytes / 1024 / 1024))} MB 上限。`)
     chunks.push(buffer)
   }
   if (chunks.length === 0) return undefined
@@ -324,6 +349,15 @@ export class ActionServer {
       if (url.pathname === '/v1/action' && req.method === 'POST') {
         return await this.streamAction(req, res)
       }
+      if (url.pathname === '/v1/compress' && req.method === 'POST') {
+        return await this.streamCompress(req, res)
+      }
+      if (url.pathname === '/v1/vision' && req.method === 'POST') {
+        return await this.streamVision(req, res)
+      }
+      if (url.pathname === '/v1/ask' && req.method === 'POST') {
+        return await this.streamAsk(req, res)
+      }
       return fail(res, 404, 'unknown-route', `未知路由 ${url.pathname}`)
     } catch (error) {
       this.deps.logger.error(`action server request failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -335,11 +369,20 @@ export class ActionServer {
   /** Stream one action's model output as server-sent events. */
   private async streamAction(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = (await readJsonBody(req)) as
-      | { actionId?: unknown; text?: unknown; requestId?: unknown }
+      | { actionId?: unknown; text?: unknown; requestId?: unknown; followUp?: unknown }
       | undefined
     const actionId = typeof body?.actionId === 'string' ? body.actionId : ''
     const text = typeof body?.text === 'string' ? body.text : ''
-    if (actionId === '' || text.trim() === '') {
+    const rawFollowUp =
+      typeof body?.followUp === 'object' && body.followUp !== null && !Array.isArray(body.followUp)
+        ? (body.followUp as Record<string, unknown>)
+        : undefined
+    const question = typeof rawFollowUp?.question === 'string' ? rawFollowUp.question.trim() : ''
+    const isFollowUp = rawFollowUp !== undefined
+    if (isFollowUp) {
+      if (question === '') return fail(res, 400, 'bad-request', '追问内容不能为空。')
+      if (text.trim() === '') return fail(res, 400, 'bad-request', '缺少 text。')
+    } else if (actionId === '' || text.trim() === '') {
       return fail(res, 400, 'bad-request', '缺少 actionId 或 text。')
     }
     if (text.length > MAX_SELECTION_CHARS) {
@@ -347,12 +390,24 @@ export class ActionServer {
     }
     const settings = this.deps.settings.get()
     const action = settings.actions.find(entry => entry.id === actionId)
-    if (action === undefined) {
+    if (actionId !== '' && action === undefined) {
       return fail(res, 404, 'unknown-action', `动作 ${actionId} 不存在。`)
     }
-    if (action.kind !== 'llm') {
+    if (!isFollowUp && action === undefined) {
+      return fail(res, 404, 'unknown-action', `动作 ${actionId} 不存在。`)
+    }
+    if (!isFollowUp && action !== undefined && action.kind !== 'llm') {
       return fail(res, 400, 'local-action', `动作 ${actionId} 在助手端本地执行，不需要模型。`)
     }
+    const followUp: FollowUpRequest | undefined = isFollowUp
+      ? {
+          question,
+          answer: typeof rawFollowUp?.answer === 'string' ? rawFollowUp.answer.slice(0, 48_000) : '',
+          label: typeof rawFollowUp?.label === 'string' ? rawFollowUp.label.slice(0, 80) : '',
+          summary: typeof rawFollowUp?.summary === 'string' ? rawFollowUp.summary.slice(0, 24_000) : '',
+          history: parseFollowUpHistory(rawFollowUp?.history),
+        }
+      : undefined
     const controller = new AbortController()
     const abort = (): void => controller.abort()
     res.on('close', abort)
@@ -364,7 +419,14 @@ export class ActionServer {
     })
     res.flushHeaders?.()
     try {
-      const label = settings.language.ui === 'en' ? action.labelEn || action.labelZh : action.labelZh || action.labelEn
+      const presetLabel = settings.language.ui === 'en' ? 'Follow up' : '追问'
+      const actionLabel =
+        action === undefined
+          ? ''
+          : settings.language.ui === 'en'
+            ? action.labelEn || action.labelZh
+            : action.labelZh || action.labelEn
+      const label = isFollowUp ? followUp?.label || actionLabel || presetLabel : actionLabel
       await writeEvent(res, 'meta', {
         provider: '',
         model: '',
@@ -373,7 +435,11 @@ export class ActionServer {
       })
       let provider = ''
       let model = ''
-      for await (const chunk of this.deps.llm.runAction(action, text, settings, controller.signal)) {
+      const stream =
+        followUp !== undefined
+          ? this.deps.llm.runFollowUp(action, text, followUp, settings, controller.signal)
+          : this.deps.llm.runAction(action as NonNullable<typeof action>, text, settings, controller.signal)
+      for await (const chunk of stream) {
         if (controller.signal.aborted) break
         if (chunk.type === 'meta') {
           provider = chunk.provider
@@ -399,7 +465,304 @@ export class ActionServer {
       // is thrown by the prompt builder before any model call is started.
       const code = (error as { code?: unknown }).code
       const message = error instanceof Error ? error.message : '模型调用失败。'
-      this.deps.logger.error(`action ${actionId} failed: ${message}`)
+      this.deps.logger.error(`action ${actionId || 'follow-up'} failed: ${message}`)
+      if (!res.writableEnded) {
+        try {
+          await writeEvent(res, 'error', { code: typeof code === 'string' ? code : 'llm-failed', message })
+        } catch {
+          // Client already went away.
+        }
+        res.end()
+      }
+    }
+  }
+
+  /** Stream compression of older follow-up turns into a rolling summary. */
+  private async streamCompress(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = (await readJsonBody(req)) as
+      | { actionId?: unknown; text?: unknown; requestId?: unknown; summary?: unknown; history?: unknown }
+      | undefined
+    const actionId = typeof body?.actionId === 'string' ? body.actionId : ''
+    const text = typeof body?.text === 'string' ? body.text : ''
+    if (text.length > MAX_SELECTION_CHARS) {
+      return fail(res, 413, 'too-long', `选中文本超过 ${String(MAX_SELECTION_CHARS)} 字上限。`)
+    }
+    const summary = typeof body?.summary === 'string' ? body.summary.slice(0, 24_000) : ''
+    const history = parseFollowUpHistory(body?.history)
+    if (summary.trim() === '' && history.length === 0) {
+      return fail(res, 400, 'bad-request', '缺少可压缩的上下文。')
+    }
+    const settings = this.deps.settings.get()
+    const action = settings.actions.find(entry => entry.id === actionId)
+    if (actionId !== '' && action === undefined) {
+      return fail(res, 404, 'unknown-action', `动作 ${actionId} 不存在。`)
+    }
+    const request: FollowUpCompressionRequest = { summary, history }
+    const controller = new AbortController()
+    const abort = (): void => controller.abort()
+    res.on('close', abort)
+    req.on('close', abort)
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+    })
+    res.flushHeaders?.()
+    try {
+      const label = settings.language.ui === 'en' ? 'Compressing context' : '压缩上下文'
+      await writeEvent(res, 'meta', {
+        provider: '',
+        model: '',
+        label,
+        requestId: typeof body?.requestId === 'string' ? body.requestId : '',
+      })
+      let provider = ''
+      let model = ''
+      for await (const chunk of this.deps.llm.compressFollowUp(
+        action,
+        text,
+        request,
+        settings,
+        controller.signal,
+      )) {
+        if (controller.signal.aborted) break
+        if (chunk.type === 'meta') {
+          provider = chunk.provider
+          model = chunk.model
+          await writeEvent(res, 'meta', { provider, model, label })
+          continue
+        }
+        if (chunk.type === 'delta') {
+          await writeEvent(res, 'delta', { text: chunk.text })
+          continue
+        }
+        await writeEvent(res, 'done', { reason: chunk.reason })
+        res.end()
+        return
+      }
+      if (!res.writableEnded) {
+        await writeEvent(res, 'done', { reason: 'aborted' })
+        res.end()
+      }
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      const message = error instanceof Error ? error.message : '模型调用失败。'
+      this.deps.logger.error(`compress ${actionId || 'follow-up'} failed: ${message}`)
+      if (!res.writableEnded) {
+        try {
+          await writeEvent(res, 'error', { code: typeof code === 'string' ? code : 'llm-failed', message })
+        } catch {
+          // Client already went away.
+        }
+        res.end()
+      }
+    }
+  }
+
+  /** Stream one screenshot question as SSE. The image is uploaded once per call. */
+  private async streamVision(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = (await readJsonBody(req, MAX_VISION_BODY_BYTES)) as
+      | {
+          prompt?: unknown
+          images?: unknown
+          image?: { data?: unknown; mediaType?: unknown; name?: unknown }
+          text?: unknown
+          answer?: unknown
+          label?: unknown
+          history?: unknown
+          summary?: unknown
+          requestId?: unknown
+        }
+      | undefined
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : ''
+    if (prompt === '') return fail(res, 400, 'bad-request', '缺少 prompt。')
+    const allowedMediaTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
+    const rawImages: unknown[] = Array.isArray(body?.images)
+      ? body.images
+      : typeof body?.image === 'object' && body.image !== null
+        ? [body.image]
+        : []
+    if (rawImages.length === 0) return fail(res, 400, 'bad-request', '缺少有效的图片。')
+    if (rawImages.length > 4) return fail(res, 400, 'bad-request', '单条消息最多支持 4 张图片。')
+    const images: VisionQuestionRequest['images'] = []
+    let totalImageBytes = 0
+    for (const raw of rawImages) {
+      const entry = (typeof raw === 'object' && raw !== null ? raw : {}) as {
+        data?: unknown
+        mediaType?: unknown
+        name?: unknown
+      }
+      const rawData = typeof entry.data === 'string' ? entry.data : ''
+      const mediaType = typeof entry.mediaType === 'string' ? entry.mediaType : ''
+      if (rawData === '' || !(allowedMediaTypes as readonly string[]).includes(mediaType)) {
+        return fail(res, 400, 'bad-request', '缺少有效的图片。')
+      }
+      const imageBytes = Buffer.from(rawData, 'base64')
+      if (imageBytes.length === 0) return fail(res, 400, 'bad-request', '图片为空。')
+      totalImageBytes += imageBytes.length
+      if (totalImageBytes > 12 * 1024 * 1024) {
+        return fail(res, 413, 'too-large', '图片总大小超过 12 MB 上限。')
+      }
+      images.push({
+        data: new Uint8Array(imageBytes),
+        mediaType: mediaType as VisionQuestionRequest['images'][number]['mediaType'],
+        ...(typeof entry.name === 'string' && entry.name !== '' ? { name: entry.name.slice(0, 120) } : {}),
+      })
+    }
+    const settings = this.deps.settings.get()
+    const request: VisionQuestionRequest = {
+      prompt,
+      images,
+      text: typeof body?.text === 'string' ? body.text.slice(0, 20_000) : '',
+      answer: typeof body?.answer === 'string' ? body.answer.slice(0, 48_000) : '',
+      label: typeof body?.label === 'string' ? body.label.slice(0, 80) : '',
+      history: parseFollowUpHistory(body?.history),
+      summary: typeof body?.summary === 'string' ? body.summary.slice(0, 12_000) : '',
+    }
+    const controller = new AbortController()
+    const abort = (): void => controller.abort()
+    res.on('close', abort)
+    req.on('close', abort)
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+    })
+    res.flushHeaders?.()
+    try {
+      const label =
+        typeof body?.label === 'string' && body.label.trim() !== ''
+          ? body.label.trim().slice(0, 80)
+          : settings.language.ui === 'en'
+            ? 'Screenshot Q&A'
+            : '截图提问'
+      await writeEvent(res, 'meta', {
+        provider: '',
+        model: '',
+        label,
+        requestId: typeof body?.requestId === 'string' ? body.requestId : '',
+      })
+      let provider = ''
+      let model = ''
+      for await (const chunk of this.deps.llm.runVisionQuestion(undefined, request, settings, controller.signal)) {
+        if (controller.signal.aborted) break
+        if (chunk.type === 'meta') {
+          provider = chunk.provider
+          model = chunk.model
+          await writeEvent(res, 'meta', { provider, model, label })
+          continue
+        }
+        if (chunk.type === 'delta') {
+          await writeEvent(res, 'delta', { text: chunk.text })
+          continue
+        }
+        await writeEvent(res, 'done', { reason: chunk.reason })
+        res.end()
+        return
+      }
+      if (!res.writableEnded) {
+        await writeEvent(res, 'done', { reason: 'aborted' })
+        res.end()
+      }
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      const message = error instanceof Error ? error.message : '模型调用失败。'
+      this.deps.logger.error(`vision failed: ${message}`)
+      if (!res.writableEnded) {
+        try {
+          await writeEvent(res, 'error', { code: typeof code === 'string' ? code : 'llm-failed', message })
+        } catch {
+          // Client already went away.
+        }
+        res.end()
+      }
+    }
+  }
+
+  /** Stream one general Ask turn (quick answer or web query with citations). */
+  private async streamAsk(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = (await readJsonBody(req)) as
+      | {
+          prompt?: unknown
+          text?: unknown
+          history?: unknown
+          summary?: unknown
+          actionId?: unknown
+          label?: unknown
+          requestId?: unknown
+        }
+      | undefined
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : ''
+    if (prompt === '') return fail(res, 400, 'bad-request', '缺少 prompt。')
+    const text = typeof body?.text === 'string' ? body.text : ''
+    if (text.length > MAX_SELECTION_CHARS) {
+      return fail(res, 413, 'too-long', `选中文本超过 ${String(MAX_SELECTION_CHARS)} 字上限。`)
+    }
+    const actionId = typeof body?.actionId === 'string' ? body.actionId : ''
+    const settings = this.deps.settings.get()
+    const action = settings.actions.find(entry => entry.id === actionId)
+    if (actionId !== '' && action === undefined) {
+      return fail(res, 404, 'unknown-action', `动作 ${actionId} 不存在。`)
+    }
+    const request: AskRequest = {
+      prompt,
+      text,
+      history: parseFollowUpHistory(body?.history),
+      summary: typeof body?.summary === 'string' ? body.summary.slice(0, 12_000) : '',
+    }
+    const controller = new AbortController()
+    const abort = (): void => controller.abort()
+    res.on('close', abort)
+    req.on('close', abort)
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+    })
+    res.flushHeaders?.()
+    try {
+      const actionLabel =
+        action === undefined
+          ? ''
+          : settings.language.ui === 'en'
+            ? action.labelEn || action.labelZh
+            : action.labelZh || action.labelEn
+      const label =
+        typeof body?.label === 'string' && body.label.trim() !== ''
+          ? body.label.trim().slice(0, 80)
+          : actionLabel || (settings.language.ui === 'en' ? 'Ask' : '提问')
+      await writeEvent(res, 'meta', {
+        provider: '',
+        model: '',
+        label,
+        requestId: typeof body?.requestId === 'string' ? body.requestId : '',
+      })
+      let provider = ''
+      let model = ''
+      for await (const chunk of this.deps.llm.runAsk(action, request, settings, controller.signal)) {
+        if (controller.signal.aborted) break
+        if (chunk.type === 'meta') {
+          provider = chunk.provider
+          model = chunk.model
+          await writeEvent(res, 'meta', { provider, model, label })
+          continue
+        }
+        if (chunk.type === 'delta') {
+          await writeEvent(res, 'delta', { text: chunk.text })
+          continue
+        }
+        await writeEvent(res, 'done', { reason: chunk.reason })
+        res.end()
+        return
+      }
+      if (!res.writableEnded) {
+        await writeEvent(res, 'done', { reason: 'aborted' })
+        res.end()
+      }
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      const message = error instanceof Error ? error.message : '模型调用失败。'
+      this.deps.logger.error(`ask ${actionId || 'general'} failed: ${message}`)
       if (!res.writableEnded) {
         try {
           await writeEvent(res, 'error', { code: typeof code === 'string' ? code : 'llm-failed', message })

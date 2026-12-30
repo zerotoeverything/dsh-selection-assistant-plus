@@ -66,6 +66,9 @@ final class SelectionMonitor {
     private var lastErrorText = ""
     private var leftDownPoint: CGPoint?
     private let magic: Int64 = 0x5345_4C41
+    /// Called on the main queue when the event queue transitions from empty to
+    /// non-empty, so an idle pump can wake immediately instead of polling fast.
+    var onEventsAvailable: (() -> Void)?
 
     var installed: Bool {
         lock.lock()
@@ -250,9 +253,15 @@ final class SelectionMonitor {
 
     private func append(_ event: HookEvent) {
         lock.lock()
+        let wasEmpty = queue.isEmpty
         queue.append(event)
         if queue.count > 512 { queue.removeFirst(queue.count - 512) }
         lock.unlock()
+        if wasEmpty {
+            DispatchQueue.main.async { [weak self] in
+                self?.onEventsAvailable?()
+            }
+        }
     }
 
     // MARK: Synthetic keyboard events

@@ -113,7 +113,7 @@ struct HelperConfig {
             ActionConfig(id: "explain", kind: .llm, label: en ? "Explain" : "解释", icon: "explain", enabled: true, order: 20, searchUrl: ""),
             ActionConfig(id: "summarize", kind: .llm, label: en ? "Summarize" : "总结", icon: "summarize", enabled: true, order: 30, searchUrl: ""),
             ActionConfig(id: "search", kind: .search, label: en ? "Search" : "搜索", icon: "search", enabled: true, order: 40, searchUrl: ""),
-            ActionConfig(id: "copy", kind: .copy, label: en ? "Copy" : "复制", icon: "copy", enabled: true, order: 50, searchUrl: ""),
+            ActionConfig(id: "ask", kind: .llm, label: en ? "Ask" : "提问", icon: "ask", enabled: true, order: 50, searchUrl: ""),
             ActionConfig(id: "optimize", kind: .llm, label: en ? "Optimize" : "优化", icon: "optimize", enabled: false, order: 60, searchUrl: ""),
         ]
     }

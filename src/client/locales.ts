@@ -11,8 +11,8 @@
 export const zh = {
   'section': '划词助手',
   'page.title': '划词助手',
-  'page.subtitle': '在任意软件中选中文字后长按 Ctrl，工具栏会浮起，交给 DeepSeek 处理。',
-  'page.subtitleMac': '在任意应用中选中文字后长按 Control，工具栏会浮起，交给 DeepSeek 处理。',
+  'page.subtitle': '在任意软件中长按 Ctrl 唤起工具栏；可翻译、解释、优化、提问（支持自动联网查询与截图）或搜索。',
+  'page.subtitleMac': '在任意应用中长按 Control 唤起工具栏；可翻译、解释、优化、提问（支持自动联网查询与截图）或搜索。',
   'page.loading': '正在加载设置…',
   'page.loadFailed': '加载设置失败：{message}',
   'page.retry': '重试',
@@ -23,7 +23,7 @@ export const zh = {
   'save.retry': '重试',
 
   'status.title': '运行状态',
-  'status.desc': '开启后助手在后台监听选中文字；修改设置后宿主会自动重启助手进程。',
+  'status.desc': '开启后助手全局监听长按/快捷键；修改设置后宿主会自动重启助手进程。',
   'status.enabled': '启用划词助手',
   'status.running': '运行中',
   'status.starting': '启动中',
@@ -44,7 +44,7 @@ export const zh = {
   'status.openPermissionsFailed': '打开辅助功能设置失败：{message}',
 
   'trigger.title': '触发方式',
-  'trigger.desc': '决定选中文字后如何唤出工具栏。',
+  'trigger.desc': '决定如何唤出工具栏（不必先选中文字）。',
   'trigger.selector': '触发方式选择',
   'trigger.selection': '选中文字',
   'trigger.ctrl': '长按 Ctrl',
@@ -68,7 +68,7 @@ export const zh = {
   'language.desc': '决定翻译动作把文字译成哪种语言。',
   'language.target': '目标语言',
   'language.fallback': '备选语言',
-  'language.hint': '非目标语言的文字译成目标语言；已经是目标语言的文字译成备选语言。两者相同时，原文是目标语言会直接报错「目标语言与源语言重叠」。',
+  'language.hint': '当前翻译动作固定为：非中文译成中文，中文译成英文（不读取下面的目标/备选语言设置）。',
 
   'appFilter.title': '应用过滤',
   'appFilter.desc': '只让助手在指定应用中生效，或在指定应用中停用。',
@@ -112,7 +112,7 @@ export const zh = {
   'result.geometryHint': '手动调整过位置或大小后，下一次结果窗会沿用；钉住的窗口会保留，新窗口向左下偏移 24 像素（macOS 为 24 点）。',
 
   'actions.title': '功能列表',
-  'actions.desc': '工具栏上按顺序显示的动作。内置动作可以禁用，不能删除。',
+  'actions.desc': '工具栏上按顺序显示的动作。内置包含翻译、解释、优化、搜索、提问、总结等，可禁用但不能删除。',
   'actions.count': '已启用 {enabled}/{total}',
   'actions.add': '添加自定义动作',
   'actions.edit': '编辑',
@@ -162,6 +162,8 @@ export const zh = {
   'icon.search.short': '搜',
   'icon.copy': '复制',
   'icon.copy.short': '复',
+  'icon.ask': '提问',
+  'icon.ask.short': '问',
   'icon.optimize': '润色',
   'icon.optimize.short': '润',
   'icon.sparkle': '更多',
@@ -224,8 +226,8 @@ export type SelectionLocaleKey = keyof typeof zh
 export const en: Record<SelectionLocaleKey, string> = {
   'section': 'Selection assistant',
   'page.title': 'Selection assistant',
-  'page.subtitle': 'Select text in any app, then hold Ctrl. A floating toolbar appears and hands the text to DeepSeek.',
-  'page.subtitleMac': 'Select text in any app, then hold Control. A floating toolbar appears and hands the text to DeepSeek.',
+  'page.subtitle': 'Hold Ctrl in any app to open the toolbar: translate, explain, optimize, ask (with automatic web search and screenshots), or search.',
+  'page.subtitleMac': 'Hold Control in any app to open the toolbar: translate, explain, optimize, ask (with automatic web search and screenshots), or search.',
   'page.loading': 'Loading settings…',
   'page.loadFailed': 'Could not load settings: {message}',
   'page.retry': 'Retry',
@@ -236,7 +238,7 @@ export const en: Record<SelectionLocaleKey, string> = {
   'save.retry': 'Retry',
 
   'status.title': 'Status',
-  'status.desc': 'While enabled, the helper listens for selected text. Saving settings restarts the helper automatically.',
+  'status.desc': 'While enabled, the helper listens globally for the long-press/shortcut. Saving settings restarts the helper automatically.',
   'status.enabled': 'Enable selection assistant',
   'status.running': 'Running',
   'status.starting': 'Starting',
@@ -257,7 +259,7 @@ export const en: Record<SelectionLocaleKey, string> = {
   'status.openPermissionsFailed': 'Could not open Accessibility settings: {message}',
 
   'trigger.title': 'Trigger',
-  'trigger.desc': 'Choose how the toolbar appears after you select text.',
+  'trigger.desc': 'Choose how the toolbar appears (no text selection required).',
   'trigger.selector': 'Trigger mode selection',
   'trigger.selection': 'On selection',
   'trigger.ctrl': 'Hold Ctrl',
@@ -281,7 +283,7 @@ export const en: Record<SelectionLocaleKey, string> = {
   'language.desc': 'Choose which language the translate action targets.',
   'language.target': 'Target language',
   'language.fallback': 'Fallback language',
-  'language.hint': 'Text in another language is translated into the target language; text already in the target language is translated into the fallback language. When both are the same, target-language text fails with "Target language overlaps the source language".',
+  'language.hint': 'The translate action is fixed: non-Chinese text becomes Chinese, and Chinese text becomes English (the target/fallback settings below are not used).',
 
   'appFilter.title': 'App filter',
   'appFilter.desc': 'Limit the assistant to certain apps, or block it in certain apps.',
@@ -325,7 +327,7 @@ export const en: Record<SelectionLocaleKey, string> = {
   'result.geometryHint': 'After you move or resize a result window, the next one reuses that geometry. Pinned windows stay open; a new window appears 24px (24pt on macOS) left and down.',
 
   'actions.title': 'Actions',
-  'actions.desc': 'Actions appear on the toolbar in this order. Built-in actions can be disabled but not deleted.',
+  'actions.desc': 'Actions appear on the toolbar in this order. Built-ins include translate, explain, optimize, search, ask, and summarize; they can be disabled but not deleted.',
   'actions.count': '{enabled}/{total} enabled',
   'actions.add': 'Add custom action',
   'actions.edit': 'Edit',
@@ -375,6 +377,8 @@ export const en: Record<SelectionLocaleKey, string> = {
   'icon.search.short': 'Sr',
   'icon.copy': 'Copy',
   'icon.copy.short': 'Cp',
+  'icon.ask': 'Ask',
+  'icon.ask.short': 'Ask',
   'icon.optimize': 'Optimize',
   'icon.optimize.short': 'Op',
   'icon.sparkle': 'More',

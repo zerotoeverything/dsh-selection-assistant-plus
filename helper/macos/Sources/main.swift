@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import Foundation
 
 private let helperBundleIdentifier = "com.evanliu3594.dsh-selection-assistant.helper"
@@ -107,6 +108,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
                 Logger.shared.flush()
                 exit(2)
             }
+            if !Self.acquireInstanceLock(dataDir: config.dataDir) {
+                Logger.shared.warn("已存在同一 dataDir 的助手进程（启动锁被占用），本次启动退出")
+                Logger.shared.flush()
+                exit(0)
+            }
             if let existingPid = Self.readHelperPid(dataDir: config.dataDir),
                existingPid > 0,
                existingPid != getpid(),
@@ -120,6 +126,23 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         let appController = AppController(config: config, options: options)
         controller = appController
         appController.start()
+    }
+
+    /// Kernel-backed single-instance lock. The lock is released when the process
+    /// exits; an exclusive create-race is therefore impossible between two quick
+    /// LaunchServices starts during a settings-triggered restart.
+    private static func acquireInstanceLock(dataDir: String) -> Bool {
+        let path = (dataDir as NSString).appendingPathComponent("helper.lock")
+        let fd = open(path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return true }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            ftruncate(fd, 0)
+            let text = "\(getpid())\n"
+            _ = text.withCString { write(fd, $0, strlen($0)) }
+            return true
+        }
+        close(fd)
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -151,9 +174,42 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
 
 URLCache.shared = URLCache(memoryCapacity: 1_000_000, diskCapacity: 0, diskPath: nil)
 
+/// The helper is an accessory (LSUIElement) app with its own AppKit windows.
+/// Without a main menu, standard command-key equivalents such as Cmd+C/V/A
+/// are never routed to the focused NSTextView, leaving only the context menu's
+/// Copy action working. Install a minimal Edit menu so all panel text views
+/// support the normal macOS editing shortcuts.
+private func installEditMenu() {
+    let mainMenu = NSMenu()
+
+    let appItem = NSMenuItem()
+    let appMenu = NSMenu()
+    appMenu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appItem.submenu = appMenu
+    mainMenu.addItem(appItem)
+
+    let editItem = NSMenuItem()
+    let editMenu = NSMenu(title: "Edit")
+    editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    let redo = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+    redo.keyEquivalentModifierMask = [.command, .shift]
+    editMenu.addItem(.separator())
+    editMenu.addItem(withTitle: "Cut", action: Selector(("cut:")), keyEquivalent: "x")
+    editMenu.addItem(withTitle: "Copy", action: Selector(("copy:")), keyEquivalent: "c")
+    editMenu.addItem(withTitle: "Paste", action: Selector(("paste:")), keyEquivalent: "v")
+    editMenu.addItem(withTitle: "Delete", action: Selector(("delete:")), keyEquivalent: "")
+    editMenu.addItem(.separator())
+    editMenu.addItem(withTitle: "Select All", action: Selector(("selectAll:")), keyEquivalent: "a")
+    editItem.submenu = editMenu
+    mainMenu.addItem(editItem)
+
+    NSApp.mainMenu = mainMenu
+}
+
 let options = parseLaunchOptions()
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
+installEditMenu()
 let delegate = HelperAppDelegate(options: options)
 application.delegate = delegate
 application.run()

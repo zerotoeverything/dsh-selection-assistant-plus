@@ -246,15 +246,37 @@ if (existsSync(selftestFile)) {
     check(result.pinToggled === true, `selftest pinToggled is ${String(result.pinToggled)}`)
     check(result.resizeOk === true, `selftest resizeOk is ${String(result.resizeOk)}`)
     check(result.stackOk === true, `selftest stackOk is ${String(result.stackOk)}`)
+    check(result.followUpOk === true, `selftest followUpOk is ${String(result.followUpOk)}`)
+    check(result.commandCopyOk === true, `selftest commandCopyOk is ${String(result.commandCopyOk)}`)
+    check(result.contextCompressionOk === true, `selftest contextCompressionOk is ${String(result.contextCompressionOk)}`)
+    check(result.screenshotDialogOk === true, `selftest screenshotDialogOk is ${String(result.screenshotDialogOk)}`)
+    check(result.noticeOk === true, `selftest noticeOk is ${String(result.noticeOk)}`)
+    check(result.pastedImageOk === true, `selftest pastedImageOk is ${String(result.pastedImageOk)}`)
+    check(result.askDialogOk === true, `selftest askDialogOk is ${String(result.askDialogOk)}`)
     check(result.sessionCount === 2, `selftest sessionCount is ${String(result.sessionCount)}`)
     check(result.done === true, `selftest done is ${String(result.done)}`)
     const toolbarSize = pngSize(join(selftestDir, 'toolbar.png'))
     const resultSize = pngSize(join(selftestDir, 'result.png'))
+    const followUpSize = pngSize(join(selftestDir, 'followup.png'))
+    const screenshotDialogSize = pngSize(join(selftestDir, 'screenshot-dialog.png'))
+    const noticeSize = pngSize(join(selftestDir, 'no-selection-notice.png'))
+    const pastedImageSize = pngSize(join(selftestDir, 'pasted-image-dialog.png'))
+    const askDialogSize = pngSize(join(selftestDir, 'ask-dialog.png'))
     check(toolbarSize !== undefined && toolbarSize.width > 100 && toolbarSize.height > 20,
       `toolbar.png is missing or too small: ${JSON.stringify(toolbarSize)}`)
     check(resultSize !== undefined && resultSize.width > 200 && resultSize.height > 150,
       `result.png is missing or too small: ${JSON.stringify(resultSize)}`)
-    log(`selftest: ok=${String(result.ok)} toolbar=${JSON.stringify(toolbarSize)} result=${JSON.stringify(resultSize)}`)
+    check(followUpSize !== undefined && followUpSize.width > 200 && followUpSize.height > 150,
+      `followup.png is missing or too small: ${JSON.stringify(followUpSize)}`)
+    check(screenshotDialogSize !== undefined && screenshotDialogSize.width > 200 && screenshotDialogSize.height > 150,
+      `screenshot-dialog.png is missing or too small: ${JSON.stringify(screenshotDialogSize)}`)
+    check(noticeSize !== undefined && noticeSize.width > 200 && noticeSize.height > 100,
+      `no-selection-notice.png is missing or too small: ${JSON.stringify(noticeSize)}`)
+    check(pastedImageSize !== undefined && pastedImageSize.width > 200 && pastedImageSize.height > 150,
+      `pasted-image-dialog.png is missing or too small: ${JSON.stringify(pastedImageSize)}`)
+    check(askDialogSize !== undefined && askDialogSize.width > 200 && askDialogSize.height > 150,
+      `ask-dialog.png is missing or too small: ${JSON.stringify(askDialogSize)}`)
+    log(`selftest: ok=${String(result.ok)} toolbar=${JSON.stringify(toolbarSize)} result=${JSON.stringify(resultSize)} followup=${JSON.stringify(followUpSize)} screenshotDialog=${JSON.stringify(screenshotDialogSize)}`)
   } catch (error) {
     failures.push(`selftest-result.json is unreadable: ${error.message}`)
   }

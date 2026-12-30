@@ -75,7 +75,7 @@ export function mergePatch(base: unknown, patch: unknown): unknown {
 const ICONS = ACTION_ICONS
 
 /** Presets accepted from a hand-edited settings file. */
-const PRESETS: readonly ActionPreset[] = ['translate', 'explain', 'summarize', 'optimize', 'custom']
+const PRESETS: readonly ActionPreset[] = ['translate', 'explain', 'summarize', 'optimize', 'ask', 'custom']
 
 /** Action kinds accepted from a hand-edited settings file. */
 const KINDS: readonly ActionKind[] = ['llm', 'search', 'copy']
@@ -121,6 +121,20 @@ function sanitizeActions(value: unknown): ActionSettings[] {
     actions.push(action)
   }
   if (actions.length === 0) return createDefaultSettings().actions
+  // Migration from the old built-in "copy" action (removed in favor of "ask").
+  if (!actions.some(action => action.id === 'ask')) {
+    const askDefault = createDefaultSettings().actions.find(action => action.id === 'ask')
+    const copyIndex = actions.findIndex(action => action.id === 'copy' && action.kind === 'copy')
+    if (askDefault !== undefined && copyIndex >= 0) {
+      const copy = actions[copyIndex] as ActionSettings
+      actions[copyIndex] = {
+        ...askDefault,
+        order: copy.order,
+        enabled: copy.enabled,
+        model: copy.model,
+      }
+    }
+  }
   return actions.sort((left, right) => left.order - right.order)
 }
 

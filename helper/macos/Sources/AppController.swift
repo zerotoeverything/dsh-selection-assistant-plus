@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import Foundation
 import ApplicationServices
 
@@ -15,6 +16,13 @@ struct LocalPreviewStream {
     var nextTick: TimeInterval
 }
 
+/// In-flight compression of older follow-up turns into a rolling summary.
+struct FollowUpCompressionState {
+    var question: String
+    var cutoff: Int
+    var buffer = ""
+}
+
 /// One result window plus its own stream state. Pinned windows stay alive while
 /// newer result windows open; each session is closed and regenerated separately.
 final class ResultSession {
@@ -22,14 +30,32 @@ final class ResultSession {
     let action: ActionConfig
     let text: String
     let app: String
+    let isScreenshot: Bool
+    let isAsk: Bool
     var sse: SSEStream?
     var localStream: LocalPreviewStream?
+    var followUpSSE: SSEStream?
+    var followUpLocalStream: LocalPreviewStream?
+    var compression: FollowUpCompressionState?
+    var screenshot: ScreenshotImage?
+    var screenshotShown = false
+    var screenshotChecked = false
+    var pastedImages: [ScreenshotImage] = []
 
-    init(window: ResultWindow, action: ActionConfig, text: String, app: String) {
+    init(
+        window: ResultWindow,
+        action: ActionConfig,
+        text: String,
+        app: String,
+        isScreenshot: Bool = false,
+        isAsk: Bool = false
+    ) {
         self.window = window
         self.action = action
         self.text = text
         self.app = app
+        self.isScreenshot = isScreenshot
+        self.isAsk = isAsk
     }
 
     var isPinned: Bool { window.isPinned }
@@ -57,7 +83,7 @@ final class AppController {
         划词助手：选中任意文字后长按 Control，即可调用 DSH 当前配置的模型。
 
         - 支持流式输出
-        - 支持 **粗体**、\u{60}行内代码\u{60}
+        - 支持 **粗体**、\u{60}行内代码\u{60} 与公式：$E = mc^2$、$\\frac{a}{b}$
         - 支持代码块：
 
         \(fence)
@@ -71,6 +97,7 @@ final class AppController {
     // MARK: UI and sessions
 
     var toolbar: ToolbarWindow?
+    var noticeWindow: NoticeWindow?
     var toast: Toast?
     var sessions: [ResultSession] = []
     private(set) var activeSession: ResultSession?
@@ -98,6 +125,7 @@ final class AppController {
     // MARK: Runtime state
 
     private var pumpTimer: Timer?
+    private var scheduledPumpDelay: TimeInterval = 0
     private var signalSources: [DispatchSourceSignal] = []
     private var shuttingDown = false
     private var tapInstalled = false
@@ -128,6 +156,9 @@ final class AppController {
         let endpoint = config.endpoint.isEmpty ? "(none)" : config.endpoint
         logger.info("助手启动 pid=\(getpid()) endpoint=\(endpoint) mode=\(config.trigger.mode.rawValue) selftest=\(isSelftest) noPermissionPrompt=\(options.noPermissionPrompt)")
         installSignalHandlers()
+        monitor.onEventsAvailable = { [weak self] in
+            self?.wakePump()
+        }
         startPump()
 
         if isSelftest {
@@ -167,16 +198,45 @@ final class AppController {
     }
 
     private func startPump() {
-        let timer = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
+        schedulePump(after: 0.04)
+    }
+
+    private func schedulePump(after delay: TimeInterval) {
+        pumpTimer?.invalidate()
+        let interval = max(0.01, delay)
+        scheduledPumpDelay = interval
+        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
             self?.pump()
         }
         RunLoop.main.add(timer, forMode: .common)
         pumpTimer = timer
     }
 
+    /// The event tap wakes the idle one-second pump as soon as input arrives,
+    /// keeping Control long-press latency low without a 25 Hz idle timer.
+    private func wakePump() {
+        guard !shuttingDown else { return }
+        if scheduledPumpDelay > 0.05 {
+            schedulePump(after: 0.01)
+        }
+    }
+
+    private func hasActiveWork() -> Bool {
+        if isSelftest || selftestRunner != nil { return true }
+        if ctrlDown || toast?.isVisible == true { return true }
+        for session in sessions {
+            if session.localStream != nil || session.followUpLocalStream != nil || session.compression != nil {
+                return true
+            }
+            if session.window.needsPumpTick { return true }
+        }
+        return false
+    }
+
     private func pump() {
         guard !shuttingDown else { return }
         let current = now()
+        let busy = hasActiveWork()
 
         if !isSelftest {
             for event in monitor.drain() {
@@ -198,13 +258,14 @@ final class AppController {
                 checkHealth()
             }
             if current >= nextCommandPoll {
-                nextCommandPoll = current + 0.4
+                nextCommandPoll = current + (busy ? 0.4 : 1.0)
                 pollCommandFile()
             }
         }
 
         for session in sessions {
             tickLocalPreview(for: session, now: current)
+            tickFollowUpLocal(for: session, now: current)
         }
         for session in sessions {
             session.window.renderIfNeeded()
@@ -213,6 +274,17 @@ final class AppController {
         toast?.tick(current)
         tickPreviewScreenshots(current)
         selftestRunner?.tick(current)
+
+        guard !shuttingDown else { return }
+        var delay: TimeInterval = hasActiveWork() ? 0.04 : 1.0
+        if !isSelftest {
+            delay = min(delay, max(0.04, nextHealthCheck - current))
+            delay = min(delay, max(0.04, nextCommandPoll - current))
+            if !tapInstalled {
+                delay = min(delay, max(0.04, nextPermissionCheck - current))
+            }
+        }
+        schedulePump(after: max(0.04, delay))
     }
 
     private func now() -> TimeInterval {
@@ -236,6 +308,7 @@ final class AppController {
 
     func closeAllUI() {
         closeToolbar()
+        closeNotice()
         closeAllSessions()
         toast?.close()
         toast = nil
@@ -306,9 +379,18 @@ final class AppController {
         session.sse?.cancel()
         session.sse = nil
         session.localStream = nil
+        session.followUpSSE?.cancel()
+        session.followUpSSE = nil
+        session.followUpLocalStream = nil
+        session.compression = nil
+        session.screenshot = nil
+        session.screenshotShown = false
+        session.screenshotChecked = false
+        session.pastedImages.removeAll()
         sessions.remove(at: index)
         session.window.suppressAutoClose = true
         session.window.close()
+        malloc_zone_pressure_relief(nil, 0)
         if activeSession === session {
             activeSession = sessions.reversed().first { $0.window.isVisible }
             previewResultShotAt = nil
@@ -324,8 +406,536 @@ final class AppController {
             session.sse?.cancel()
             session.sse = nil
             session.localStream = nil
+            session.followUpSSE?.cancel()
+            session.followUpSSE = nil
+            session.followUpLocalStream = nil
+            session.compression = nil
+            session.screenshot = nil
+            session.screenshotShown = false
+            session.screenshotChecked = false
+            session.pastedImages.removeAll()
             session.window.suppressAutoClose = true
             session.window.close()
+        }
+        if !current.isEmpty { malloc_zone_pressure_relief(nil, 0) }
+    }
+
+    // MARK: Follow-up dialog (same result window)
+
+    private func openScreenshotQuestionFromToolbar() {
+        if !isSelftest { closeToolbar() }
+        openScreenshotQuestion()
+    }
+
+    /// Open the one-shot screenshot dialog. The screenshot itself is read only
+    /// when the user sends the first question, and is kept in memory.
+    func openScreenshotQuestion() {
+        let placement = computeResultPlacement()
+        closeUnpinnedSessions()
+        let pseudo = ActionConfig(
+            id: "__screenshot",
+            kind: .llm,
+            label: strings.screenshotQuestionTitle,
+            icon: "screenshot",
+            enabled: true,
+            order: 0,
+            searchUrl: ""
+        )
+        let window = ResultWindow(
+            config: config,
+            palette: Theme.current,
+            actionLabel: strings.screenshotQuestionTitle,
+            actionId: "",
+            contentSize: placement.contentSize,
+            screenshotMode: true
+        )
+        let session = ResultSession(
+            window: window,
+            action: pseudo,
+            text: "",
+            app: selectionApp,
+            isScreenshot: true
+        )
+        configureCallbacks(for: session)
+        window.suppressAutoClose = isSelftest
+        sessions.append(session)
+        activeSession = session
+        let toolbarFrame = (toolbar?.visible == true) ? toolbar?.frame : nil
+        window.show(
+            relativeToToolbar: toolbarFrame,
+            cursorPoint: NSEvent.mouseLocation,
+            preferredOrigin: placement.preferredOrigin
+        )
+        window.focusInput()
+        logger.debug("截图提问对话框已创建 origin=\(window.frame.origin) size=\(window.contentSize)")
+    }
+
+    /// Open the general Ask dialog. Selection text is optional context; the
+    /// dialog starts empty and focuses the input immediately.
+    func openAskDialog(action: ActionConfig) {
+        let placement = computeResultPlacement()
+        closeUnpinnedSessions()
+        let window = ResultWindow(
+            config: config,
+            palette: Theme.current,
+            actionLabel: action.label,
+            actionId: action.id,
+            contentSize: placement.contentSize,
+            askMode: true
+        )
+        let session = ResultSession(
+            window: window,
+            action: action,
+            text: selectionText,
+            app: selectionApp,
+            isAsk: true
+        )
+        configureCallbacks(for: session)
+        window.suppressAutoClose = isSelftest
+        sessions.append(session)
+        activeSession = session
+        let toolbarFrame = (toolbar?.visible == true) ? toolbar?.frame : nil
+        window.show(
+            relativeToToolbar: toolbarFrame,
+            cursorPoint: NSEvent.mouseLocation,
+            preferredOrigin: placement.preferredOrigin
+        )
+        window.focusInput()
+        logger.debug("提问对话框已创建 origin=\(window.frame.origin) size=\(window.contentSize)")
+    }
+
+    private func handleFollowUpPlan(_ session: ResultSession, _ plan: FollowUpContextPlan) {
+        if session.isScreenshot {
+            handleScreenshotPlan(session, plan)
+            return
+        }
+        if !plan.images.isEmpty || !session.pastedImages.isEmpty {
+            let window = session.window
+            appendPastedImages(plan.images, to: session)
+            let history: [[String: String]]
+            if let compression = plan.compression {
+                history = window.applyCompressedContext(summary: nil, cutoff: compression.cutoff)
+            } else {
+                history = plan.history
+            }
+            sendVisionQuestion(session, question: plan.question, history: history, summary: plan.summary)
+            return
+        }
+        let window = session.window
+        guard let compression = plan.compression else {
+            dispatchTextTurn(session, question: plan.question, history: plan.history, summary: plan.summary)
+            return
+        }
+        if isSelftest || config.endpoint.isEmpty || config.token.isEmpty {
+            // No host is available for a summary call: keep recent turns only.
+            let history = window.applyCompressedContext(summary: nil, cutoff: compression.cutoff)
+            dispatchTextTurn(session, question: plan.question, history: history, summary: window.followUpContextSummary)
+            return
+        }
+        session.followUpSSE?.cancel()
+        session.followUpSSE = nil
+        var payload: [String: Any] = [
+            "requestId": UUID().uuidString,
+            "text": session.text,
+            "summary": compression.previousSummary,
+            "history": compression.history,
+            "source": ["app": session.app],
+            "locale": config.locale,
+        ]
+        if !window.actionId.isEmpty, window.actionId != "__followup" {
+            payload["actionId"] = window.actionId
+        }
+        session.compression = FollowUpCompressionState(question: plan.question, cutoff: compression.cutoff)
+        window.setStatus(strings.followUpCompressing, color: paletteMuted())
+        let stream = SSEStream()
+        session.followUpSSE = stream
+        stream.onEvent = { [weak self, weak session, weak stream] kind, data in
+            guard let self, let session, let stream, session.followUpSSE === stream else { return }
+            self.handleCompressionEvent(kind: kind, data: data, session: session)
+        }
+        stream.start(urlString: config.endpoint + "/v1/compress", token: config.token, body: payload)
+        logger.info("追问上下文压缩已发起请求 action=\(window.actionId.isEmpty ? "general" : window.actionId) olderTurns=\(compression.history.count)")
+    }
+
+    private func appendPastedImages(_ images: [ScreenshotImage], to session: ResultSession) {
+        guard !images.isEmpty else { return }
+        session.pastedImages.append(contentsOf: images)
+        let maxPasted = session.isScreenshot ? 3 : 4
+        while session.pastedImages.count > maxPasted {
+            session.pastedImages.removeFirst()
+        }
+        let maxBytes = 10 * 1024 * 1024
+        while session.pastedImages.count > 1,
+              session.pastedImages.reduce(0, { $0 + $1.data.count }) > maxBytes {
+            session.pastedImages.removeFirst()
+        }
+    }
+
+    private func sessionVisionImages(_ session: ResultSession) -> [ScreenshotImage] {
+        var images: [ScreenshotImage] = []
+        if let screenshot = session.screenshot {
+            images.append(screenshot)
+        }
+        images.append(contentsOf: session.pastedImages)
+        return Array(images.prefix(4))
+    }
+
+    private func handleScreenshotPlan(_ session: ResultSession, _ plan: FollowUpContextPlan) {
+        let window = session.window
+        appendPastedImages(plan.images, to: session)
+        if let existing = session.screenshot {
+            session.screenshotChecked = true
+            let history: [[String: String]]
+            if let compression = plan.compression {
+                history = window.applyCompressedContext(summary: nil, cutoff: compression.cutoff)
+            } else {
+                history = plan.history
+            }
+            showScreenshotPreview(session, existing)
+            sendVisionQuestion(session, question: plan.question, history: history, summary: plan.summary)
+            return
+        }
+        if session.screenshotChecked {
+            let history: [[String: String]]
+            if let compression = plan.compression {
+                history = window.applyCompressedContext(summary: nil, cutoff: compression.cutoff)
+            } else {
+                history = plan.history
+            }
+            if sessionVisionImages(session).isEmpty {
+                window.failFollowUpStreaming(strings.screenshotNotFound)
+            } else {
+                sendVisionQuestion(session, question: plan.question, history: history, summary: plan.summary)
+            }
+            return
+        }
+        window.setStatus(strings.screenshotReading, color: paletteMuted())
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak session] in
+            let result = ScreenshotReader.latest()
+            DispatchQueue.main.async {
+                guard let self, let session, self.sessions.contains(where: { $0 === session }) else { return }
+                switch result {
+                case .success(let shot):
+                    session.screenshot = shot
+                    session.screenshotChecked = true
+                    self.showScreenshotPreview(session, shot)
+                    self.sendVisionQuestion(session, question: plan.question, history: plan.history, summary: plan.summary)
+                case .failure(.notFound):
+                    if !session.pastedImages.isEmpty {
+                        session.screenshotChecked = true
+                        self.sendVisionQuestion(session, question: plan.question, history: plan.history, summary: plan.summary)
+                    } else {
+                        session.window.failFollowUpStreaming(self.strings.screenshotNotFound)
+                    }
+                case .failure(.tooLarge):
+                    if !session.pastedImages.isEmpty {
+                        session.screenshotChecked = true
+                        self.sendVisionQuestion(session, question: plan.question, history: plan.history, summary: plan.summary)
+                    } else {
+                        session.window.failFollowUpStreaming(self.strings.screenshotTooLarge)
+                    }
+                case .failure(.unreadable):
+                    if !session.pastedImages.isEmpty {
+                        session.screenshotChecked = true
+                        self.sendVisionQuestion(session, question: plan.question, history: plan.history, summary: plan.summary)
+                    } else {
+                        session.window.failFollowUpStreaming(self.strings.screenshotUnreadable)
+                    }
+                }
+            }
+        }
+    }
+
+    private func showScreenshotPreview(_ session: ResultSession, _ shot: ScreenshotImage) {
+        guard !session.screenshotShown else { return }
+        session.screenshotShown = true
+        let source: String
+        if shot.sourceLabel == "clipboard" {
+            source = config.locale == "en" ? "Clipboard" : "剪贴板"
+        } else {
+            source = shot.sourceLabel
+        }
+        let caption = strings.screenshotCaption(width: shot.width, height: shot.height, source: source)
+        if let preview = autoreleasepool(invoking: { shot.previewThumbnail() }) {
+            session.window.attachScreenshotPreview(image: preview, caption: caption)
+        }
+    }
+
+    private func sendVisionQuestion(
+        _ session: ResultSession,
+        question: String,
+        history: [[String: String]],
+        summary: String
+    ) {
+        let window = session.window
+        let images = sessionVisionImages(session)
+        guard !images.isEmpty else {
+            window.failFollowUpStreaming(strings.screenshotNotFound)
+            return
+        }
+        session.followUpSSE?.cancel()
+        session.followUpSSE = nil
+        window.setStatus(strings.followUpGenerating, color: paletteMuted())
+        let encodedImages: [[String: Any]] = images.map { image in
+            [
+                "data": image.data.base64EncodedString(),
+                "mediaType": image.mediaType,
+                "name": image.name,
+            ]
+        }
+        let payload: [String: Any] = [
+            "requestId": UUID().uuidString,
+            "prompt": question,
+            "images": encodedImages,
+            "text": session.text,
+            "answer": window.contentText,
+            "label": window.actionLabel,
+            "history": history,
+            "summary": summary,
+            "locale": config.locale,
+        ]
+        if isSelftest || config.endpoint.isEmpty || config.token.isEmpty {
+            session.followUpLocalStream = LocalPreviewStream(
+                characters: Array(localVisionReply(question: question, images: images)),
+                position: 0,
+                nextTick: 0
+            )
+            return
+        }
+        let stream = SSEStream()
+        session.followUpSSE = stream
+        stream.onEvent = { [weak self, weak session, weak stream] kind, data in
+            guard let self, let session, let stream, session.followUpSSE === stream else { return }
+            self.handleFollowUpEvent(kind: kind, data: data, session: session)
+        }
+        stream.start(urlString: config.endpoint + "/v1/vision", token: config.token, body: payload)
+        let totalBytes = images.reduce(0) { $0 + $1.data.count }
+        logger.info("图片提问已发起请求 chars=\(question.count) images=\(images.count) imageBytes=\(totalBytes)")
+    }
+
+    private func dispatchTextTurn(
+        _ session: ResultSession,
+        question: String,
+        history: [[String: String]],
+        summary: String
+    ) {
+        if session.isAsk {
+            sendAskQuestion(session, question: question, history: history, summary: summary)
+        } else {
+            askFollowUp(session, question: question, history: history, summary: summary)
+        }
+    }
+
+    private func sendAskQuestion(
+        _ session: ResultSession,
+        question: String,
+        history: [[String: String]],
+        summary: String
+    ) {
+        let window = session.window
+        session.followUpSSE?.cancel()
+        session.followUpSSE = nil
+        window.setStatus(strings.followUpGenerating, color: paletteMuted())
+        var payload: [String: Any] = [
+            "requestId": UUID().uuidString,
+            "prompt": question,
+            "text": session.text,
+            "history": history,
+            "summary": summary,
+            "label": window.actionLabel,
+            "source": ["app": session.app],
+            "locale": config.locale,
+        ]
+        if !window.actionId.isEmpty {
+            payload["actionId"] = window.actionId
+        }
+        if isSelftest || config.endpoint.isEmpty || config.token.isEmpty {
+            session.followUpLocalStream = LocalPreviewStream(
+                characters: Array(localAskReply(question: question)),
+                position: 0,
+                nextTick: 0
+            )
+            return
+        }
+        let stream = SSEStream()
+        session.followUpSSE = stream
+        stream.onEvent = { [weak self, weak session, weak stream] kind, data in
+            guard let self, let session, let stream, session.followUpSSE === stream else { return }
+            self.handleFollowUpEvent(kind: kind, data: data, session: session)
+        }
+        stream.start(urlString: config.endpoint + "/v1/ask", token: config.token, body: payload)
+        logger.info("提问已发起请求 chars=\(question.count)")
+    }
+
+    private func askFollowUp(_ session: ResultSession, question: String, history: [[String: String]], summary: String) {
+        let window = session.window
+        session.followUpSSE?.cancel()
+        session.followUpSSE = nil
+        window.setStatus(strings.followUpGenerating, color: paletteMuted())
+        var payload: [String: Any] = [
+            "requestId": UUID().uuidString,
+            "text": session.text,
+            "followUp": [
+                "question": question,
+                "answer": window.contentText,
+                "label": window.actionLabel,
+                "history": history,
+                "summary": summary,
+            ],
+            "source": ["app": session.app],
+            "locale": config.locale,
+        ]
+        if !window.actionId.isEmpty, window.actionId != "__followup" {
+            payload["actionId"] = window.actionId
+        }
+        if isSelftest || config.endpoint.isEmpty || config.token.isEmpty {
+            session.followUpLocalStream = LocalPreviewStream(
+                characters: Array(localFollowUpReply(question: question)),
+                position: 0,
+                nextTick: 0
+            )
+            return
+        }
+        let stream = SSEStream()
+        session.followUpSSE = stream
+        stream.onEvent = { [weak self, weak session, weak stream] kind, data in
+            guard let self, let session, let stream, session.followUpSSE === stream else { return }
+            self.handleFollowUpEvent(kind: kind, data: data, session: session)
+        }
+        stream.start(urlString: config.endpoint + "/v1/action", token: config.token, body: payload)
+        logger.info("追问已发起请求 action=\(window.actionId.isEmpty ? "general" : window.actionId) chars=\(question.count)")
+    }
+
+    private func handleCompressionEvent(kind: String, data: String, session: ResultSession) {
+        guard sessions.contains(where: { $0 === session }), let state = session.compression else { return }
+        let window = session.window
+        let object = jsonObject(data)
+        switch kind {
+        case "meta":
+            window.setStatus(strings.followUpCompressing, color: paletteMuted())
+        case "delta":
+            if let text = object?["text"] as? String {
+                session.compression?.buffer += text
+            }
+        case "done":
+            let summary = (session.compression?.buffer ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            session.compression = nil
+            session.followUpSSE = nil
+            if summary.isEmpty {
+                logger.warn("追问上下文压缩结果为空，退回最近轮次")
+                let history = window.applyCompressedContext(summary: nil, cutoff: state.cutoff)
+                dispatchTextTurn(session, question: state.question, history: history, summary: window.followUpContextSummary)
+            } else {
+                logger.info("追问上下文已压缩摘要 chars=\(summary.count) cutoff=\(state.cutoff)")
+                let history = window.applyCompressedContext(summary: summary, cutoff: state.cutoff)
+                dispatchTextTurn(session, question: state.question, history: history, summary: window.followUpContextSummary)
+            }
+        case "error":
+            let message = (object?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "上下文压缩失败"
+            fallbackAfterCompressionFailure(session: session, state: state, message: message)
+        case "transport-error":
+            fallbackAfterCompressionFailure(session: session, state: state, message: data.isEmpty ? "连接失败" : data)
+        case "stream-end":
+            fallbackAfterCompressionFailure(session: session, state: state, message: "连接已断开")
+        default:
+            break
+        }
+    }
+
+    private func fallbackAfterCompressionFailure(session: ResultSession, state: FollowUpCompressionState, message: String) {
+        logger.warn("追问上下文压缩失败，退回最近轮次: \(Http.trim(message, 200))")
+        let window = session.window
+        session.compression = nil
+        session.followUpSSE = nil
+        let history = window.applyCompressedContext(summary: nil, cutoff: state.cutoff)
+        dispatchTextTurn(session, question: state.question, history: history, summary: window.followUpContextSummary)
+    }
+
+    private func handleFollowUpEvent(kind: String, data: String, session: ResultSession) {
+        guard sessions.contains(where: { $0 === session }) else { return }
+        let window = session.window
+        let object = jsonObject(data)
+        switch kind {
+        case "meta":
+            let provider = object?["provider"] as? String ?? ""
+            let model = object?["model"] as? String ?? ""
+            let label = object?["label"] as? String ?? ""
+            window.applyMeta(provider: provider, model: model, label: label)
+        case "delta":
+            if let text = object?["text"] as? String {
+                window.appendFollowUpDelta(text)
+            }
+            window.setStatus(strings.followUpGenerating, color: paletteMuted())
+        case "done":
+            window.finishFollowUpStreaming()
+            logger.info("追问 SSE done action=\(window.actionId.isEmpty ? "general" : window.actionId)")
+            if activeSession === session { previewStreamFinished() }
+        case "error":
+            let message = (object?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "模型调用失败"
+            window.failFollowUpStreaming(message)
+            logger.warn("追问 SSE error message=\(Http.trim(message, 200))")
+        case "transport-error":
+            window.failFollowUpStreaming(data.isEmpty ? "连接失败" : data)
+            logger.warn("追问 SSE transport error: \(Http.trim(data, 200))")
+        case "stream-end":
+            if window.isFollowUpBusy { window.failFollowUpStreaming("连接已断开，请重试") }
+            logger.warn("追问 SSE stream ended without done")
+        default:
+            break
+        }
+    }
+
+    private func paletteMuted() -> NSColor {
+        Theme.current.muted
+    }
+
+    private func localFollowUpReply(question: String) -> String {
+        if config.locale == "en" {
+            return "**Follow-up (local preview)**\n\nYou asked: \(question)\n\n- The follow-up dialog stays in the same window as the original answer.\n- Earlier output and this conversation stay in one transcript.\n- Formula rendering: $E = mc^2$\n\nThis is a local preview; no model is called."
+        }
+        return "**追问（本地预览）**\n\n你问的是：\(question)\n\n- 追问对话与输入框都在原结果窗内\n- 原有输出和多轮追问共用同一份对话记录\n- 公式渲染：$E = mc^2$\n\n当前为本地预览，不调用模型。"
+    }
+
+    private func localAskReply(question: String) -> String {
+        if config.locale == "en" {
+            return "**Ask (local preview)**\n\nYou asked: \(question)\n\nThe real host lets the model decide whether to search the web and attach source links.\n\nThis is a local preview; no model is called."
+        }
+        return "**提问（本地预览）**\n\n你问的是：\(question)\n\n真实宿主会由模型判断是否需要联网查询，并在需要时抓取网页、在回答末尾附上参考链接。\n\n当前为本地预览，不调用模型。"
+    }
+
+    private func localVisionReply(question: String, images: [ScreenshotImage]) -> String {
+        let first = images.first
+        let dims = first.map { "\($0.width)×\($0.height)" } ?? "-"
+        if config.locale == "en" {
+            return "**Image Q&A (local preview)**\n\nYou asked: \(question)\n\nAttached images: \(images.count) (first: \(dims)).\n\nThis is a local preview; no model is called."
+        }
+        return "**图片提问（本地预览）**\n\n你问的是：\(question)\n\n已附带图片：\(images.count) 张（首张：\(dims)）。\n\n当前为本地预览，不调用模型。"
+    }
+
+    private func tickFollowUpLocal(for session: ResultSession, now current: TimeInterval) {
+        guard var stream = session.followUpLocalStream else { return }
+        let window = session.window
+        if !window.isFollowUpBusy {
+            session.followUpLocalStream = nil
+            return
+        }
+        if current < stream.nextTick { return }
+        stream.nextTick = current + 0.06
+        let remaining = stream.characters.count - stream.position
+        if remaining <= 0 {
+            session.followUpLocalStream = nil
+            window.finishFollowUpStreaming()
+            return
+        }
+        let count = min(12, remaining)
+        let text = String(stream.characters[stream.position..<(stream.position + count)])
+        stream.position += count
+        window.appendFollowUpDelta(text)
+        if stream.position >= stream.characters.count {
+            session.followUpLocalStream = nil
+            window.finishFollowUpStreaming()
+        } else {
+            session.followUpLocalStream = stream
         }
     }
 
@@ -372,7 +982,10 @@ final class AppController {
             // Some remote-control clients set Control only on the mouse event
             // and omit the flagsChanged event. Treat that as the start of the
             // long press while the fresh selection is still available.
-            if config.trigger.mode == .ctrl, event.flags.contains(.maskControl) {
+            let comboTargetFlags: CGEventFlags = [.maskCommand, .maskShift, .maskAlternate]
+            if config.trigger.mode == .ctrl,
+               event.flags.contains(.maskControl),
+               event.flags.intersection(comboTargetFlags).isEmpty {
                 if !ctrlDown {
                     ctrlDown = true
                     ctrlDownAt = event.timestamp
@@ -411,9 +1024,9 @@ final class AppController {
                 if ctrlNow && !ctrlDown {
                     ctrlDown = true
                     ctrlDownAt = event.timestamp
+                    let comboTargetFlags: CGEventFlags = [.maskCommand, .maskShift, .maskAlternate]
                     if config.trigger.mode == .ctrl,
-                       let candidate = selectionCandidate,
-                       candidateFresh(candidate, at: event.timestamp) {
+                       event.flags.intersection(comboTargetFlags).isEmpty {
                         ctrlCancelled = false
                     } else {
                         ctrlCancelled = true
@@ -434,10 +1047,11 @@ final class AppController {
 
     private func checkLongPress(_ current: TimeInterval) {
         guard config.trigger.mode == .ctrl else { return }
-        guard ctrlDown, !ctrlCancelled, let candidate = selectionCandidate else { return }
+        guard ctrlDown, !ctrlCancelled else { return }
         let elapsed = (current - ctrlDownAt) * 1000.0
         guard elapsed >= Double(config.trigger.longPressMs) else { return }
-        triggerSelection(point: candidate.point, reason: "ctrl-longpress")
+        let candidate = selectionCandidate.flatMap { candidateFresh($0, at: current) ? $0 : nil }
+        triggerSelection(point: candidate?.point, reason: "ctrl-longpress")
     }
 
     private func checkPendingSelection(_ current: TimeInterval) {
@@ -457,8 +1071,9 @@ final class AppController {
 
     // MARK: Capture + trigger
 
-    private func triggerSelection(point: CGPoint, reason: String) {
+    private func triggerSelection(point: CGPoint?, reason: String) {
         guard !capturing, !shuttingDown else { return }
+        let candidate = selectionCandidate.flatMap { candidateFresh($0, at: now()) ? $0 : nil }
         resetTriggerState()
         guard let app = AppInfo.frontmost() else {
             logger.debug("忽略触发：无法获取前台应用")
@@ -473,17 +1088,20 @@ final class AppController {
             return
         }
 
-        capturing = true
-        let text = captureSelectedText()
-        capturing = false
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            logger.debug("忽略触发：未取到文本")
-            return
+        var text = ""
+        if candidate != nil {
+            capturing = true
+            text = captureSelectedText()
+            capturing = false
         }
         selectionText = text
         selectionApp = app.name.isEmpty ? app.executable : app.name
-        logger.info("触发 [\(reason)] app=\(selectionApp) chars=\(text.count)")
-        showToolbar(at: point)
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            logger.info("触发 [\(reason)] app=\(selectionApp) 未取到文本（仍显示工具栏）")
+        } else {
+            logger.info("触发 [\(reason)] app=\(selectionApp) chars=\(text.count)")
+        }
+        showToolbar(at: point ?? ScreenGeometry.cursorAppKit)
     }
 
     private func captureSelectedText() -> String {
@@ -545,6 +1163,7 @@ final class AppController {
         closeToolbar()
         let toolbarWindow = ToolbarWindow(actions: config.enabledActions, config: config, palette: Theme.current)
         toolbarWindow.onAction = { [weak self] actionId in self?.performAction(actionId) }
+        toolbarWindow.onScreenshotQuestion = { [weak self] in self?.openScreenshotQuestionFromToolbar() }
         toolbarWindow.onClose = { [weak self] in self?.closeToolbar() }
         toolbarWindow.onMoved = { [weak self] x, y in self?.state.setToolbarPosition(x: x, y: y) }
         toolbar = toolbarWindow
@@ -563,12 +1182,30 @@ final class AppController {
             logger.warn("未知动作: \(actionId)")
             return
         }
-        guard !selectionText.isEmpty else {
-            logger.warn("无选中文本，忽略动作")
-            return
-        }
         state.setLastActionId(actionId)
         if !isSelftest { closeToolbar() }
+        if action.id == "ask" {
+            openAskDialog(action: action)
+            return
+        }
+        if selectionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // A plain Control long-press can open the toolbar without a
+            // selection. When an action is clicked, try one more time to read
+            // the copy selection, then show the feedback dialog when it is empty.
+            var retried = ""
+            if !isSelftest {
+                capturing = true
+                retried = captureSelectedText()
+                capturing = false
+            }
+            if !retried.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                selectionText = retried
+            } else {
+                logger.info("动作 \(actionId) 未检测到选取内容")
+                showNoSelectionNotice()
+                return
+            }
+        }
 
         switch action.kind {
         case .copy:
@@ -588,6 +1225,26 @@ final class AppController {
         case .llm:
             startResultStream(action: action, text: selectionText, useLocal: isSelftest)
         }
+    }
+
+    private func showNoSelectionNotice() {
+        closeNotice()
+        let notice = NoticeWindow(
+            config: config,
+            palette: Theme.current,
+            title: strings.noSelectionTitle,
+            message: strings.noSelectionDetected
+        )
+        notice.onClose = { [weak self] in
+            self?.closeNotice()
+        }
+        noticeWindow = notice
+        notice.show(near: NSEvent.mouseLocation)
+    }
+
+    private func closeNotice() {
+        noticeWindow?.close()
+        noticeWindow = nil
     }
 
     private func searchURL(action: ActionConfig, text: String) -> URL? {
@@ -623,6 +1280,10 @@ final class AppController {
         session.window.onRegenerate = { [weak self, weak session] in
             guard let self, let session else { return }
             self.regenerate(session)
+        }
+        session.window.onFollowUpPlan = { [weak self, weak session] plan in
+            guard let self, let session else { return }
+            self.handleFollowUpPlan(session, plan)
         }
         session.window.onResizeEnd = { [weak self] newSize in
             self?.state.setResultSize(width: Double(newSize.width), height: Double(newSize.height))
@@ -684,6 +1345,14 @@ final class AppController {
         session.sse?.cancel()
         session.sse = nil
         session.localStream = nil
+        session.followUpSSE?.cancel()
+        session.followUpSSE = nil
+        session.followUpLocalStream = nil
+        session.compression = nil
+        session.screenshot = nil
+        session.screenshotShown = false
+        session.screenshotChecked = false
+        session.pastedImages.removeAll()
         oldWindow.suppressAutoClose = true
 
         let window = ResultWindow(

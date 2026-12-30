@@ -16,7 +16,13 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { SettingsStore } from './settings.js'
-import { LlmBridge, type DefaultModelServiceLike, type LlmServiceLike } from './llm.js'
+import {
+  LlmBridge,
+  type DefaultModelServiceLike,
+  type ImageAttachmentServiceLike,
+  type LlmServiceLike,
+  type WebServiceLike,
+} from './llm.js'
 import { BUNDLE_VERSION, HelperManager, openAccessibilitySettings, type SubprocessServiceLike } from './helper.js'
 import { ActionServer, createSettingsHandler, type ServerDeps, type WebServerLike } from './server.js'
 import { PluginLogger } from './log.js'
@@ -87,6 +93,8 @@ export function apply(rawCtx: unknown, config: Config = {}): void {
   const llm = new LlmBridge(
     () => readService<LlmServiceLike>(ctx, 'llm'),
     () => readService<DefaultModelServiceLike>(ctx, 'agentDefaultModel'),
+    () => readService<ImageAttachmentServiceLike>(ctx, 'attachments'),
+    () => readService<WebServiceLike>(ctx, 'web'),
   )
 
   let actionServer: ActionServer | undefined
@@ -192,7 +200,16 @@ export function apply(rawCtx: unknown, config: Config = {}): void {
 
 export { SettingsStore, sanitizeSettings, mergePatch } from './settings.js'
 export { createDefaultSettings } from './contract.js'
-export { LlmBridge, buildActionPrompt, interpretChunk, toLlmError } from './llm.js'
+export {
+  LlmBridge,
+  buildActionPrompt,
+  buildFollowUpPrompt,
+  buildFollowUpCompressionPrompt,
+  buildVisionPrompt,
+  buildAskPrompt,
+  interpretChunk,
+  toLlmError,
+} from './llm.js'
 export { HelperManager, BUNDLE_VERSION, helperKindForPlatform, openAccessibilitySettings } from './helper.js'
 export { ActionServer, buildState, createSettingsHandler, settingsRoutePaths } from './server.js'
 export { PluginLogger } from './log.js'

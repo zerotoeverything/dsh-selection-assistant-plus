@@ -20,6 +20,7 @@ export const BUILTIN_ACTION_IDS: ReadonlySet<string> = new Set([
   'summarize',
   'search',
   'copy',
+  'ask',
   'optimize',
 ])
 

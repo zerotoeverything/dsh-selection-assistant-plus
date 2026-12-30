@@ -189,30 +189,6 @@ function delay(ms: number): Promise<void> {
   })
 }
 
-/** Newest modification time below a directory, or 0 when it cannot be read. */
-function newestMtime(directory: string): number {
-  let newest = 0
-  let entries: ReturnType<typeof readdirSync>
-  try {
-    entries = readdirSync(directory, { withFileTypes: true })
-  } catch {
-    return 0
-  }
-  for (const entry of entries) {
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) {
-      newest = Math.max(newest, newestMtime(path))
-      continue
-    }
-    try {
-      newest = Math.max(newest, statSync(path).mtimeMs)
-    } catch {
-      // A file that vanished between readdir and stat is simply ignored.
-    }
-  }
-  return newest
-}
-
 /** Open the macOS Accessibility pane; the helper cannot grant TCC permission itself. */
 export async function openAccessibilitySettings(): Promise<void> {
   if (process.platform !== 'darwin') throw new Error('只有 macOS 需要辅助功能权限。')
@@ -248,6 +224,7 @@ export class HelperManager {
   private macBuild: Promise<void> | undefined
   private macMonitorTimer: NodeJS.Timeout | undefined
   private macLaunchAt = 0
+  private lifecycleQueue: Promise<void> = Promise.resolve()
 
   constructor(options: HelperManagerOptions) {
     this.options = options
@@ -682,13 +659,18 @@ export class HelperManager {
     this.readyTimer.unref?.()
   }
 
-  /** Whether the Swift helper must be compiled (missing binary or newer sources). */
+  /**
+   * Whether the Swift helper must be compiled. Only a missing binary triggers
+   * an automatic build: compiling on every source mtime change made plugin
+   * startup run a single-core swiftc job for over a minute (about 1.2 GB peak
+   * RSS) and also changed the ad-hoc signature, invalidating Accessibility.
+   * Local development rebuilds explicitly with scripts/build-macos-helper.sh
+   * (or DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1 when starting DSH).
+   */
   private macHelperNeedsBuild(): boolean {
+    if (process.env.DSH_SELECTION_ASSISTANT_REBUILD_HELPER === '1') return true
     try {
-      if (!existsSync(HELPER_MAC_APP)) return true
-      const binaryMtime = statSync(HELPER_MAC_BIN).mtimeMs
-      const sourceMtime = Math.max(newestMtime(HELPER_MAC_SOURCES), statSync(MAC_BUILD_SCRIPT).mtimeMs)
-      return sourceMtime > binaryMtime
+      return !existsSync(HELPER_MAC_APP) || !existsSync(HELPER_MAC_BIN)
     } catch {
       return true
     }
@@ -722,7 +704,12 @@ export class HelperManager {
     this.options.logger.info('building macOS helper with swiftc')
     this.publish({ status: 'starting', lastError: '' })
     return new Promise<void>((resolveBuild, rejectBuild) => {
-      const child = spawn('/bin/sh', [MAC_BUILD_SCRIPT], {
+      // First-install/forced builds run single-core swiftc for about a minute;
+      // use the lowest scheduler priority so interactive apps are not starved.
+      const lowPriority = process.platform === 'darwin' && existsSync('/usr/bin/nice')
+      const command = lowPriority ? '/usr/bin/nice' : '/bin/sh'
+      const args = lowPriority ? ['-n', '19', '/bin/sh', MAC_BUILD_SCRIPT] : [MAC_BUILD_SCRIPT]
+      const child = spawn(command, args, {
         cwd: PACKAGE_ROOT,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env },
@@ -938,9 +925,18 @@ export class HelperManager {
 
   /** Restart on demand (settings button or settings change). */
   async restart(): Promise<void> {
-    await this.stop()
-    this.publish({ status: 'starting', restarts: 0, lastError: '' })
-    await this.start()
+    await this.serializeLifecycle(async () => {
+      await this.stop()
+      this.publish({ status: 'starting', restarts: 0, lastError: '' })
+      await this.start()
+    })
+  }
+
+  /** Serialize start/stop/restart so rapid setting saves cannot launch two helpers. */
+  private serializeLifecycle(operation: () => Promise<void>): Promise<void> {
+    const next = this.lifecycleQueue.then(operation, operation)
+    this.lifecycleQueue = next.catch(() => undefined)
+    return next
   }
 
   /** Apply new settings: rewrite config and restart when the helper is live. */
@@ -950,7 +946,9 @@ export class HelperManager {
       this.updateTimer = undefined
       const settings = this.options.getSettings()
       if (!settings.enabled) {
-        void this.stop()
+        void this.serializeLifecycle(async () => {
+          await this.stop()
+        })
         return
       }
       const endpoint = this.options.getEndpoint()
@@ -958,7 +956,9 @@ export class HelperManager {
       if (this.isHelperAlive()) {
         void this.restart()
       } else {
-        void this.start()
+        void this.serializeLifecycle(async () => {
+          await this.start()
+        })
       }
     }, 350)
     this.updateTimer.unref?.()

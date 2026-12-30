@@ -67,6 +67,7 @@ final class ToolbarWindow {
     private let overflowActions: [ActionConfig]
     private var actionButtons: [String: HoverButton] = [:]
     private var overflowButton: HoverButton?
+    private var screenshotButton: HoverButton?
     private var closeButton: HoverButton!
     private var overflowPanel: NSPanel?
     private var dragHandle: DragHandleView!
@@ -75,6 +76,7 @@ final class ToolbarWindow {
     private(set) var lastY = 0
 
     var onAction: ((String) -> Void)?
+    var onScreenshotQuestion: (() -> Void)?
     var onClose: (() -> Void)?
     var onMoved: ((Int, Int) -> Void)?
 
@@ -123,6 +125,26 @@ final class ToolbarWindow {
             actionButtonsLocal[action.id] = button
             children.append(button)
         }
+
+        var screenshotLocal: HoverButton?
+        let screenshotContent = makeIconLabelContent(
+            icon: "screenshot",
+            label: strings.screenshotQuestion,
+            iconSize: 14 * scale,
+            textSize: 12 * scale,
+            color: palette.text,
+            spacing: 4 * scale
+        )
+        let screenshot = HoverButton(
+            content: screenshotContent.view,
+            contentSize: screenshotContent.size,
+            padding: NSSize(width: 7 * scale, height: 4 * scale),
+            radius: 7,
+            hoverColor: palette.hover,
+            tooltip: strings.screenshotQuestion
+        )
+        screenshotLocal = screenshot
+        children.append(screenshot)
 
         var overflowLocal: HoverButton?
         if !overflowActions.isEmpty {
@@ -213,6 +235,7 @@ final class ToolbarWindow {
 
         self.actionButtons = actionButtonsLocal
         self.overflowButton = overflowLocal
+        self.screenshotButton = screenshotLocal
         self.closeButton = close
         self.dragHandle = handle
         handle.onMoved = { [weak self] x, y in
@@ -225,6 +248,7 @@ final class ToolbarWindow {
             actionButtons[action.id]?.onClick = { [weak self] in self?.onAction?(action.id) }
         }
         overflowButton?.onClick = { [weak self] in self?.showOverflow() }
+        screenshotLocal?.onClick = { [weak self] in self?.onScreenshotQuestion?() }
         close.onClick = { [weak self] in self?.onClose?() }
     }
 

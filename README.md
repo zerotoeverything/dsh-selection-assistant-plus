@@ -4,17 +4,25 @@
 
 # dsh-selection-assistant
 
-deepseek-harness 的划词工具插件：在任意软件里选中文字，默认长按 Ctrl/Control 唤起工具栏，点一下就交给 DSH 当前配置的 DeepSeek 模型翻译、解释、总结、搜索或复制。目前仅支持 Win/Mac。形态、动作与设置项参考 [Cherry Studio 的划词助手](https://github.com/CherryHQ/cherry-studio)。
+deepseek-harness 的划词工具插件：在任意软件里长按 Ctrl/Control 唤起工具栏，交给 DSH 当前配置的 DeepSeek 模型翻译、解释、优化、总结、提问或搜索；无需先选中文字也能直接“提问”“截图提问”。目前仅支持 Win/Mac。形态、动作与设置项参考 [Cherry Studio 的划词助手](https://github.com/CherryHQ/cherry-studio)。
 
 [![GitHub](https://img.shields.io/badge/GitHub-evanliu3594-181717?logo=github)](https://github.com/evanliu3594/dsh-selection-assistant) ![平台](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue) ![类型](https://img.shields.io/badge/type-DSH%20bundle-green)
 
 ## 它做什么
 
 - 在浏览器、Word、PDF 阅读器、聊天软件等任意应用里选中文字。
-- 按住 Ctrl（macOS 为 Control）约 0.5 秒（可调 200–1500ms），鼠标旁弹出浮动工具栏。
-- 工具栏上的每个动作都是一次模型调用：默认启用翻译、解释、总结、搜索、复制，润色默认关闭。
+- 按住 Ctrl（macOS 为 Control）约 0.5 秒（可调 200–1500ms），鼠标旁弹出浮动工具栏；不需要先拖选文字，直接长按也能弹出，方便直接使用“截图提问”。同时按着 Cmd/Shift/Alt 时不会触发，避免和系统截图等组合键冲突。
+- 工具栏上的每个动作都是一次模型调用：默认启用翻译、解释、总结、搜索、提问（原“复制”位置），润色默认关闭。
 - 翻译动作按「目标语言 / 备选语言」自动分流：本地先判断选中文字的语言，非目标语言译成目标语言，已经是目标语言则译成备选语言；两者相同时，目标语言原文直接报错「目标语言与源语言重叠」，不调用模型。判断不了的语言交给模型处理。
 - 结果窗流式显示 DeepSeek 输出，可复制、重新生成、调整大小、钉在最前；跟随工具栏、置顶、失焦可自动关闭。
+- 结果窗从首次弹出起就是对话框形式：原动作结果作为第一条助手回答，下方输入框自动聚焦；用户直接输入追问或新提示词即可在同一个对话框内继续，模型带着原选中文字、原回答和此前追问历史继续回答，不再新建窗口，也不覆盖已有内容。
+- 长对话超出上下文预算时自动调用模型把较早的追问轮次压缩成滚动摘要，仅保留最近轮次原文继续追问；压缩失败时退回为只携带最近轮次。
+- 工具栏提供“截图提问”：点击后在对话面板输入问题或提示词再发送，helper 才读取最近一张系统截图（剪贴板图片优先，否则回退到截图保存目录或桌面中按系统命名的最新截图），按提示词交给当前模型处理；只读读取，不修改剪贴板、不调用截图命令、不改系统设置。
+- 工具栏“提问”随时打开空白对话面板（不要求选区；有选区时作为可选上下文），直接输入提示词即可问答；宿主会让模型根据提示词自行判断是否需要联网检索，需要时搜索、抓取网页并整理为带参考链接的回答，无需手动开关。
+- 对话框输入框支持直接贴图：`Cmd+V` 粘贴剪贴板图片或图片文件，缩略图显示在输入区上方，可逐张移除或仅贴图不写文字直接发送；单条消息最多 4 张、总大小不超过 10 MB，发送时携带当前对话上下文（原选区、原回答、追问历史），后续追问会继续带上已贴图片。
+- 所有对话（含追问、滚动摘要和截图预览）都只存在于当前窗口的进程内存中，关闭窗口立即清空，不写入插件设置、日志或缓存文件；重新打开是全新对话。
+- 未选中文字时仍可长按 Control 打开工具栏；如果此时误点了翻译、解释、优化、搜索、复制等需要文本的动作，插件会再尝试取一次选区，仍为空则弹出“未检测到选取内容，请重试”的提示框。
+- 快捷键策略统一：输入框聚焦时 `Enter` 发送、`Shift+Enter` 换行，字母键正常输入；输入框未聚焦时按 `C` 复制、`R` 重新生成、`Q` 聚焦输入框、`Esc` 关闭（`⌘W` 也可关闭）。
 - 模型默认跟随 DSH 的默认模型（桌面版即 DeepSeek 账号模型），也可在设置里单独指定服务与模型。
 - 设置页在 DSH 设置 → 划词助手，两个平台共用。
 
@@ -49,7 +57,7 @@ dsh plugin --profile desktop add https://github.com/evanliu3594/dsh-selection-as
 1. 在 `%USERPROFILE%\.dsh\selection-assistant\`（Windows）或 `~/.dsh/selection-assistant/`（macOS）创建设置与日志；
 2. 在 `127.0.0.1` 随机端口启动助手通信服务；
 3. Windows 拉起 `helper/SelectionAssistant.ps1`（优先 PowerShell 7，未安装时用 Windows PowerShell 5.1；WPF 界面）；
-4. macOS 检查 `helper/macos/bin/SelectionAssistant.app`，缺失或源码更新时运行 `sh scripts/build-macos-helper.sh` 编译，然后通过 LaunchServices 启动这个 app。
+4. macOS 检查 `helper/macos/bin/SelectionAssistant.app`；缺失时以低优先级运行 `sh scripts/build-macos-helper.sh` 编译，已有二进制时直接通过 LaunchServices 启动，不再因为源码 mtime 变化在启动阶段重编译。修改 Swift 源码后请手动运行构建脚本（或启动 DSH 时设置 `DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1`）。
 
 打开 设置 → 划词助手，确认状态卡显示「运行中」。
 
@@ -66,9 +74,9 @@ macOS 需要「辅助功能」权限才能监听全局事件并发送 ⌘C。hel
 ## 使用
 
 1. 在任意应用里用鼠标选中一段文字。
-2. 按住 Ctrl（macOS 为 Control）约 0.5 秒，直到工具栏出现（默认触发方式）。
-3. 点动作按钮：翻译 / 解释 / 总结 / 搜索 / 复制（润色需在设置里启用）。
-4. 结果窗出现在工具栏下方；Esc 关闭，R 重新生成，C 复制。
+2. 按住 Ctrl（macOS 为 Control）约 0.5 秒，直到工具栏出现（默认触发方式；不拖选文字直接长按也可以）。
+3. 点动作按钮：翻译 / 解释 / 总结 / 搜索 / 提问（润色需在设置里启用）。
+4. 结果窗出现在工具栏下方并自动聚焦底部输入框；Esc 关闭，R 重新生成，C 复制，Q 聚焦输入框。
 5. 点结果窗标题栏的 pin 按钮可钉住窗口：钉住后窗口保持最前，点击其他应用不关闭；再点一次取消钉住，恢复设置里的置顶与失焦关闭行为。
 6. 手动拖动或缩放结果窗后，几何会固定。下一次划词时，未 pin 的旧窗会被原位同尺寸替换；旧窗已 pin 时旧窗保留，新窗同尺寸并向左下偏移 24 像素（macOS 为 24 点），可继续堆叠。
 
@@ -178,7 +186,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File helper/selftest.ps1  # 助手自�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File helper/selftest.ps1  # Windows PowerShell 5.1 自测
 
 # macOS
-sh scripts/build-macos-helper.sh        # 编译 Swift 助手 app（宿主首次启动也会自动调用）
+sh scripts/build-macos-helper.sh        # 编译 Swift 助手 app（缺失时宿主首次启动会自动调用）
 sh scripts/build-macos-helper.sh --universal  # arm64 + x86_64 通用包
 node scripts/verify-macos-helper.mjs    # 编译 + 窗口自测截图 + mock 宿主 SSE + LaunchServices + 健康退出
 node scripts/verify-host-macos.mjs      # 真实 HelperManager 启动 app + 预览 SSE + SIGTERM 回收

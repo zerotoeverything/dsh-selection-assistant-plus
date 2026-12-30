@@ -137,6 +137,9 @@ struct AppStrings {
     var moreActions: String { en ? "More actions" : "更多动作" }
     var close: String { en ? "Close" : "关闭" }
     var closeEsc: String { en ? "Close (Esc)" : "关闭 (Esc)" }
+    var ok: String { en ? "OK" : "好" }
+    var noSelectionTitle: String { en ? "Notice" : "提示" }
+    var noSelectionDetected: String { en ? "No selected text detected. Please try again." : "未检测到选取内容，请重试" }
     var copy: String { en ? "Copy" : "复制" }
     var copyShortcut: String { en ? "Copy (C)" : "复制 (C)" }
     var regenerate: String { en ? "Regenerate" : "重新生成" }
@@ -145,6 +148,56 @@ struct AppStrings {
     var copyFailed: String { en ? "Copy failed" : "复制失败" }
     var generating: String { en ? "Generating" : "正在生成" }
     var generatingStatus: String { en ? "Generating…" : "生成中…" }
+    var followUp: String { en ? "Follow up" : "追问" }
+    var followUpShortcut: String { en ? "Follow up (Q)" : "追问 (Q)" }
+    var followUpTitle: String { en ? "Follow up" : "追问" }
+    var followUpPlaceholder: String { en ? "Ask a follow-up or enter a new prompt…" : "输入追问或新的提示词…" }
+    var followUpHint: String { en ? "Enter to send · Shift+Enter for a new line" : "Enter 发送 · Shift+Enter 换行" }
+    var followUpSend: String { en ? "Send" : "发送" }
+    var followUpYou: String { en ? "You" : "你" }
+    var followUpAssistant: String { en ? "Assistant" : "助手" }
+    var followUpGenerating: String { en ? "Answering…" : "正在回答…" }
+    var followUpCompressing: String { en ? "Compressing earlier context…" : "正在压缩较早上下文…" }
+    var screenshotQuestion: String { en ? "Ask screenshot" : "截图提问" }
+    var screenshotQuestionTitle: String { en ? "Screenshot Q&A" : "截图提问" }
+    var screenshotPlaceholder: String { en ? "Ask about the latest screenshot…" : "输入针对最近截图的问题或提示词…" }
+    var screenshotHint: String { en ? "Sending reads the latest system screenshot" : "发送后将读取最近一张系统截图" }
+    var screenshotReading: String { en ? "Reading latest screenshot…" : "正在读取最近截图…" }
+    var screenshotNotFound: String {
+        en
+            ? "No recent screenshot found. Take a system screenshot to the clipboard or a file first."
+            : "没有找到最近截图，请先用系统截图（保存到剪贴板或文件）后再试。"
+    }
+    var screenshotUnreadable: String {
+        en ? "Could not read the latest screenshot." : "无法读取最近一张截图。"
+    }
+    var screenshotTooLarge: String {
+        en ? "The latest screenshot is too large to send." : "最近一张截图过大，无法发送。"
+    }
+    var imageOnlyPrompt: String { en ? "Describe and analyze this image." : "请描述并分析这张图片。" }
+    var imagePasteLimit: String {
+        en ? "Up to 4 images and 10 MB total per message." : "单条消息最多 4 张图片，总大小不超过 10 MB。"
+    }
+    func imageAttached(count: Int) -> String {
+        en ? "\(count) image(s) attached" : "已添加 \(count) 张图片"
+    }
+    var removeImage: String { en ? "Remove image" : "移除图片" }
+    var pastedImageSource: String { en ? "Pasted image" : "粘贴图片" }
+    func pastedImageCaption(width: Int, height: Int) -> String {
+        en ? "Pasted image · \(width)×\(height)" : "粘贴图片 · \(width)×\(height)"
+    }
+    var askPlaceholder: String { en ? "Ask a question or enter a prompt…" : "输入问题或提示词…" }
+    var askHint: String { en ? "Enter to send · Shift+Enter for a new line" : "Enter 发送 · Shift+Enter 换行" }
+    func screenshotCaption(width: Int, height: Int, source: String) -> String {
+        en ? "Latest screenshot · \(width)×\(height) · \(source)" : "最近截图 · \(width)×\(height) · \(source)"
+    }
+    var followUpDone: String { en ? "Done" : "完成" }
+    var followUpErrorStatus: String { en ? "Error" : "出错" }
+    var followUpContext: String { en ? "Based on the selected text" : "基于选中的文字" }
+    var followUpThinking: String { en ? "Thinking…" : "正在回答…" }
+    func followUpContextWithAnswer(_ label: String) -> String {
+        en ? "Based on the selected text and the “\(label)” answer" : "基于选中的文字与“\(label)”的回答"
+    }
     var connectingHost: String { en ? "Connecting to host…" : "连接宿主…" }
     var done: String { en ? "Done" : "完成" }
     var errorStatus: String { en ? "Error" : "出错" }
@@ -170,6 +223,9 @@ enum ActionIcons {
         case "copy": return "doc.on.doc"
         case "optimize": return "wand.and.stars"
         case "sparkle": return "sparkles"
+        case "followup": return "text.bubble"
+        case "screenshot": return "camera.viewfinder"
+        case "ask": return "text.bubble"
         default: return icon
         }
     }
@@ -183,6 +239,9 @@ enum ActionIcons {
         case "copy": return "⧉"
         case "optimize": return "✦"
         case "sparkle": return "✦"
+        case "followup": return "问"
+        case "screenshot": return "◉"
+        case "ask": return "问"
         case "ellipsis": return "…"
         case "xmark": return "✕"
         case "pin", "pin.fill": return "⚲"

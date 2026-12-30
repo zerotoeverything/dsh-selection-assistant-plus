@@ -20,10 +20,10 @@ export type TriggerMode = 'selection' | 'ctrl' | 'shortcut'
 export type ActionKind = 'llm' | 'search' | 'copy'
 
 /** How an action derives its model instruction. */
-export type ActionPreset = 'translate' | 'explain' | 'summarize' | 'optimize' | 'custom'
+export type ActionPreset = 'translate' | 'explain' | 'summarize' | 'optimize' | 'ask' | 'custom'
 
 /** Icon keys; both the toolbar and the settings page resolve them. */
-export type ActionIcon = 'translate' | 'explain' | 'summarize' | 'search' | 'copy' | 'optimize' | 'sparkle'
+export type ActionIcon = 'translate' | 'explain' | 'summarize' | 'search' | 'copy' | 'optimize' | 'sparkle' | 'ask'
 
 /** App filter posture. */
 export type AppFilterMode = 'off' | 'blacklist' | 'whitelist'
@@ -124,6 +124,7 @@ export const ACTION_ICONS: readonly ActionIcon[] = [
   'copy',
   'optimize',
   'sparkle',
+  'ask',
 ]
 
 /** Route prefix the host owns on the DSH web server. */
@@ -136,18 +137,20 @@ export const PREVIEW_TEXT =
 /** Default system prompts per preset; empty string means "no separate system prompt". */
 export const SYSTEM_PROMPTS: Record<ActionPreset, string> = {
   translate: '你是严谨的翻译引擎，只输出译文，不解释、不加引号、不添加原文没有的内容。',
-  explain: '',
+  explain: '你是把专业内容讲成人话的解说员。用浅显、直白、日常的语言解释选中的文字，让外行也能听懂；不要对原文做大幅删减或精简，原文里的要点、例子、限定条件和细节都要在解释中保留。公式必须用 LaTeX 书写，并放在美元符号定界符内：行内公式用单个美元符号包裹（$...$），独立成行的公式用两个美元符号包裹（$$...$$）。不要用 \\(...\\)、\\[...\\]，不要把公式放进代码块，也不要输出没有美元符号包裹的裸 LaTeX。',
   summarize: '',
   optimize: '',
+  ask: '',
   custom: '',
 }
 
 /** English defaults, used when the UI locale is `en`. */
 export const SYSTEM_PROMPTS_EN: Record<ActionPreset, string> = {
   translate: 'You are a precise translation engine. Output the translation only: no explanation, no quotation marks, no added content.',
-  explain: '',
+  explain: 'You are a plain-language explainer who turns dense text into everyday speech so a non-expert can follow. Explain in simple, direct wording. Do not drastically trim, shorten, or omit the original: keep its key points, examples, caveats, and details. Write every formula in LaTeX inside dollar-sign delimiters: inline formulas in single dollar signs ($...$) and standalone display formulas in double dollar signs ($$...$$). Do not use \\(...\\) or \\[...\\], do not put formulas in code blocks, and never output bare LaTeX without dollar signs.',
   summarize: '',
   optimize: '',
+  ask: '',
   custom: '',
 }
 
@@ -159,9 +162,9 @@ export function defaultPrompt(preset: ActionPreset, language: 'zh' | 'en', targe
   if (language === 'en') {
     switch (preset) {
       case 'translate':
-        return `Translate the following text into ${target}. If it is already in ${target}, translate it into ${fallback}. Preserve paragraphs and list structure.\n\n{{text}}`
+        return `Translate the following text into ${target}. If it is already in ${target}, translate it into ${fallback}. Translate the full text completely: do not omit, summarize, or compress content, and keep the output proportionate to the original. Preserve paragraphs, lists, and formatting. Output only the translation.\n\n{{text}}`
       case 'explain':
-        return `Explain the following text in plain language: what it means, the context, and the key concepts. Define terms before using them. Keep it under 300 words.\n\n{{text}}`
+        return `Explain the following text in plain, everyday language so a non-expert can follow: what it means, the context, and the key concepts. Explain terms in everyday words. Do not drastically trim, shorten, or omit the original content; keep its key points, examples, and details, and keep the explanation proportionate to the original length. Whenever a formula appears, write it in LaTeX and wrap it in dollar-sign delimiters: inline formulas in single dollar signs ($...$) and standalone display formulas in double dollar signs ($$...$$). Do not use \\(...\\) or \\[...\\], do not use code blocks for formulas, and never output bare LaTeX without dollar signs.\n\n{{text}}`
       case 'summarize':
         return `Summarize the following text in one paragraph of at most 150 words. Keep the key points only.\n\n{{text}}`
       case 'optimize':
@@ -172,9 +175,9 @@ export function defaultPrompt(preset: ActionPreset, language: 'zh' | 'en', targe
   }
   switch (preset) {
     case 'translate':
-      return `把下面的文本翻译成${target}。如果它已经是${target}，就翻译成${fallback}。保留段落与列表结构。只输出译文。\n\n{{text}}`
+      return `把下面的文本翻译成${target}。如果它已经是${target}，就翻译成${fallback}。完整翻译原文，不要省略、总结或压缩内容，输出篇幅应与原文相称；保留段落、列表和格式结构。只输出译文。\n\n{{text}}`
     case 'explain':
-      return `用通俗的语言解释下面这段文字：它是什么意思、背景是什么、关键概念有哪些。术语先给一句定义。不超过 300 字。\n\n{{text}}`
+      return `用浅显易懂的人话解释下面这段文字：它是什么意思、背景是什么、关键概念有哪些，让外行也能听懂。术语先用日常语言说明。不要对原文做大幅裁减或精简，保留原文的要点、例子和细节，输出篇幅应与原文相称。输出中出现的公式必须用 LaTeX 书写，并用美元符号包裹：行内公式用单个美元符号（$...$），独立成行的公式用两个美元符号（$$...$$）。不要用 \\(...\\) 或 \\[...\\]，不要把公式放进代码块，也不要输出没有美元符号包裹的裸 LaTeX。\n\n{{text}}`
     case 'summarize':
       return `用一段话概括下面文字的核心内容，不超过 150 字，只保留要点，不复述原文。\n\n{{text}}`
     case 'optimize':
@@ -270,12 +273,12 @@ export function createDefaultSettings(): Settings {
         model: { provider: '', model: '' },
       },
       {
-        id: 'copy',
-        kind: 'copy',
-        preset: 'custom',
-        labelZh: '复制',
-        labelEn: 'Copy',
-        icon: 'copy',
+        id: 'ask',
+        kind: 'llm',
+        preset: 'ask',
+        labelZh: '提问',
+        labelEn: 'Ask',
+        icon: 'ask',
         enabled: true,
         order: 50,
         systemPrompt: '',
