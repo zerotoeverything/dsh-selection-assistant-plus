@@ -31,6 +31,7 @@
 - `node scripts/verify-host.mjs`、`verify-client-bundle.mjs`、`verify-lang.mjs`：PASS。
 - `node scripts/verify-plus.mjs`：PASS（旧复制→提问迁移、Ask 选择/历史/摘要、自动联网判断、URL 强制联网、前 3 页抓取与去脚本、搜索失败/无结果降级、多图 vision、`/v1/ask` 与 `/v1/compress`、鉴权与请求校验）。
 - `node scripts/verify-macos-helper.mjs --skip-build`：PASS。
+- 全新隔离 profile（DSH 0.4.0-rc.2，pnpm 11.29.1）从 GitHub Release 的预编译 tarball 安装成功（`+ dsh-selection-assistant-plus 0.3.0`）；`--dump-config` 识别到插件行，安装目录内包含 arm64 + x86_64 通用 helper。
 
 ### 已知边界
 
