@@ -66,17 +66,20 @@ macOS 27.3 更新后请先看 [macOS 27.3 权限说明](#macos-273-权限说明)
 
 ## 安装
 
-在 DSH 里安装本 bundle（二选一）：
+在 DSH 里安装本 bundle（三选一）：
 
 ```text
 # 方式一：让 Agent 用 plugin_manager install_bundle 安装本仓库
 target: https://github.com/zerotoeverything/dsh-selection-assistant-plus
 
-# 方式二：命令行
+# 方式二：命令行（源码，首次加载自动编译 helper）
 dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus
+
+# 方式三：预编译包（GitHub Release，内含 arm64 + x86_64 通用 helper，无需 Xcode）
+dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus/releases/download/v0.3.0/dsh-selection-assistant-plus-0.3.0.tgz
 ```
 
-Plus 版当前只通过 GitHub 仓库分发，尚未发布到 npm。源码安装时 `helper/macos/bin` 不在 git 中，首次加载会自动编译 helper（需要 Xcode Command Line Tools）。本地开发时可以先克隆仓库，再把克隆目录交给 `install_bundle` 或 `dsh plugin add`，用 `link:` 安装便于改代码。本地卸载、重装与踩坑见 [references/install.md](references/install.md)。
+Plus 版当前通过 GitHub 仓库与 GitHub Release 分发，尚未发布到 npm。源码安装时 `helper/macos/bin` 不在 git 中，首次加载会自动编译 helper（需要 Xcode Command Line Tools）；预编译包已包含 universal helper，无需本地编译。`dsh-selection-assistant-plus-0.3.0.tgz` 的 SHA-256 为 `13f033e1aa3366db87ec472476a18cf0481c00910dd8054536cf3a3f0f6e5a94`。本地开发时可以先克隆仓库，再把克隆目录交给 `install_bundle` 或 `dsh plugin add`，用 `link:` 安装便于改代码。本地卸载、重装与踩坑见 [references/install.md](references/install.md)。
 
 插件管理器通常热应用安装和卸载，返回 `application: applied` 即生效。设置页没有「划词助手」入口时，完整重启 DeepSeek Harness；只刷新页面不够。DSH 0.4.0 及以上也可在 插件（Plugins）→ 划词助手 → 设置标签页确认入口。首次加载时插件会：
 
