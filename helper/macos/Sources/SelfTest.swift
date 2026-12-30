@@ -13,6 +13,7 @@ final class SelfTestRunner {
     private var doneAt: TimeInterval?
     private var finished = false
     private var clicked = false
+    private var serviceOk = false
     private var pinToggled = false
     private var resizeOk = false
     private var stackOk = false
@@ -65,16 +66,20 @@ final class SelfTestRunner {
         switch step {
         case 0:
             if current - stepAt >= 0.5 {
-                controller.selectionText = AppController.sampleSelectionText
-                controller.selectionApp = "selftest"
-                let screen = NSScreen.main ?? NSScreen.screens.first
-                let point: CGPoint
-                if let screen {
-                    point = NSPoint(x: screen.frame.midX - 80, y: screen.frame.midY - 60)
-                } else {
-                    point = NSPoint(x: 400, y: 400)
+                // Exercise the zero-permission Services path: macOS supplies
+                // the selected text in a pasteboard instead of an event tap.
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("dsh.selection-assistant.selftest.\(getpid())"))
+                pasteboard.clearContents()
+                let wrote = pasteboard.setString(AppController.sampleSelectionText, forType: .string)
+                let serviceError = controller.handleServicePasteboard(pasteboard)
+                serviceOk = wrote && serviceError == nil
+                    && controller.selectionText == AppController.sampleSelectionText
+                    && controller.toolbar?.visible == true
+                if !serviceOk {
+                    fail("服务入口未显示工具栏: \(serviceError ?? "no error")", controller: controller)
+                    return
                 }
-                controller.showToolbar(at: point)
+                controller.selectionApp = "selftest"
                 toolbarRect = Self.rectArray(controller.toolbar?.frame)
                 step = 1
                 stepAt = current
@@ -550,10 +555,11 @@ final class SelfTestRunner {
         let pastedImageValid = !pastedImageShot.isEmpty && fileManager.fileExists(atPath: pastedImageShot) && pastedImageSize.width >= 50 && pastedImageSize.height >= 20
         let askDialogValid = !askDialogShot.isEmpty && fileManager.fileExists(atPath: askDialogShot) && askDialogSize.width >= 50 && askDialogSize.height >= 20
         let streamDone = controller.result?.isDone ?? false
-        let ok = clicked && pinToggled && resizeOk && stackOk && followUpOk && commandCopyOk && contextCompressionOk && screenshotDialogOk && pastedImageOk && noticeOk && askDialogOk && streamDone && error.isEmpty && toolbarValid && resultValid && followUpValid && screenshotDialogValid && noticeValid && pastedImageValid && askDialogValid
+        let ok = serviceOk && clicked && pinToggled && resizeOk && stackOk && followUpOk && commandCopyOk && contextCompressionOk && screenshotDialogOk && pastedImageOk && noticeOk && askDialogOk && streamDone && error.isEmpty && toolbarValid && resultValid && followUpValid && screenshotDialogValid && noticeValid && pastedImageValid && askDialogValid
 
         let payload: [String: Any] = [
             "ok": ok,
+            "serviceOk": serviceOk,
             "clicked": clicked,
             "pinToggled": pinToggled,
             "resizeOk": resizeOk,
@@ -619,7 +625,7 @@ final class SelfTestRunner {
         }
         print("SELFTEST: \(ok ? "PASS" : "FAIL")")
         if !ok {
-            controller.logger.error("自测未通过 clicked=\(clicked) pinToggled=\(pinToggled) resizeOk=\(resizeOk) stackOk=\(stackOk) followUpOk=\(followUpOk) commandCopyOk=\(commandCopyOk) contextCompressionOk=\(contextCompressionOk) screenshotDialogOk=\(screenshotDialogOk) pastedImageOk=\(pastedImageOk) noticeOk=\(noticeOk) askDialogOk=\(askDialogOk) done=\(streamDone) error=\(error)")
+            controller.logger.error("自测未通过 serviceOk=\(serviceOk) clicked=\(clicked) pinToggled=\(pinToggled) resizeOk=\(resizeOk) stackOk=\(stackOk) followUpOk=\(followUpOk) commandCopyOk=\(commandCopyOk) contextCompressionOk=\(contextCompressionOk) screenshotDialogOk=\(screenshotDialogOk) pastedImageOk=\(pastedImageOk) noticeOk=\(noticeOk) askDialogOk=\(askDialogOk) done=\(streamDone) error=\(error)")
         }
         return ok
     }

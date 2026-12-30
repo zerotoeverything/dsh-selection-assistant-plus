@@ -512,13 +512,6 @@ function followUpRouteSource(action: ActionSettings | undefined): ActionSettings
   }
 }
 
-function toWebLlmError(error: unknown, fallback: string): LlmError {
-  if (error instanceof LlmError) return error
-  const code = (error as { code?: unknown }).code
-  const message = error instanceof Error && error.message !== '' ? error.message : fallback
-  return new LlmError(typeof code === 'string' && code !== '' ? code : 'web-failed', message)
-}
-
 /**
  * Turn one llm service stream chunk into what the SSE layer needs.
  * Exported for the host verification script.

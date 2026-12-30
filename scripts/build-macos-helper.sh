@@ -63,13 +63,12 @@ case "$arch" in
     ;;
 esac
 
-# The agent shell runs under a sandbox that denies the default module cache in
-# /var/folders. Keep the Swift and Clang caches inside a per-build directory:
-# two concurrent builds (host auto-build, verifier, manual test) must never
-# share one module cache, or swiftc reports "unable to load standard library".
-build_dir="$here/helper/macos/.build"
-mkdir -p "$build_dir"
-work_dir=$(mktemp -d "$build_dir/build.XXXXXX")
+# Keep the compiler's temporary and module-cache directories outside the
+# checkout. A checkout path containing spaces or non-ASCII characters makes
+# swiftc with optimization crash (Trace/BPT trap) on at least Swift 6.4; /tmp
+# is always whitespace-free. Each build gets a private directory so concurrent
+# builds (host auto-build, verifier, manual test) never share a module cache.
+work_dir=$(mktemp -d "/tmp/dsh-selection-assistant-build.XXXXXX")
 cache_dir="$work_dir/module-cache"
 tmp_dir="$work_dir/tmp"
 mkdir -p "$cache_dir" "$tmp_dir"
@@ -100,13 +99,31 @@ cat > "$contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.2.5</string>
+  <string>0.3.0</string>
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.1</string>
   <key>LSUIElement</key>
   <true/>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMessage</key>
+      <string>handleSelectionService</string>
+      <key>NSPortName</key>
+      <string>SelectionAssistant</string>
+      <key>NSSendTypes</key>
+      <array>
+        <string>public.utf8-plain-text</string>
+      </array>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>用划词助手处理所选文字…</string>
+      </dict>
+    </dict>
+  </array>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSHumanReadableCopyright</key>
@@ -114,6 +131,14 @@ cat > "$contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+mkdir -p "$contents/Resources/en.lproj" "$contents/Resources/zh-Hans.lproj"
+cat > "$contents/Resources/en.lproj/ServicesMenu.strings" <<'STR'
+"用划词助手处理所选文字…" = "Process Selection with Selection Assistant…";
+STR
+cat > "$contents/Resources/zh-Hans.lproj/ServicesMenu.strings" <<'STR'
+"用划词助手处理所选文字…" = "用划词助手处理所选文字…";
+STR
 
 files=$(find "$sources" -type f -name '*.swift' | sort)
 if [ -z "$files" ]; then
@@ -124,9 +149,13 @@ fi
 compile() {
   target="$1"
   output="$2"
-  # shellcheck disable=SC2086
-  "$swiftc" -module-cache-path "$cache_dir" -O -swift-version 5 -target "$target" $files \
-    -o "$output" -framework Cocoa -framework ApplicationServices
+  # -Osize: Swift 6.4 with the macOS 27.0 SDK crashes in the -O optimizer on
+  # this codebase; -Osize is optimized and builds cleanly.
+  # -print0/xargs -0 keeps source paths containing spaces or non-ASCII text
+  # intact (a quoted "$files" word-splits them).
+  find "$sources" -type f -name '*.swift' -print0 | xargs -0 "$swiftc" \
+    -module-cache-path "$cache_dir" -Osize -swift-version 5 -target "$target" \
+    -o "$output" -framework Cocoa -framework ApplicationServices -framework Security
 }
 
 if [ "${1:-}" = "--universal" ]; then

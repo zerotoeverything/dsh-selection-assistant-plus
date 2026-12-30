@@ -1,5 +1,104 @@
 # Changelog
 
+## 0.3.0 — 划词助手 +Plus（2026-12-30）
+
+基于 [evanliu3594/dsh-selection-assistant](https://github.com/evanliu3594/dsh-selection-assistant) **0.2.6**（MIT，原作者 evanliu3594）的 macOS 增强版。保留上游 0.2.6 的 DSH 0.4.0+ 插件页设置入口、macOS 27.3 权限拆分与零权限服务菜单、ad-hoc 签名变化后的授权恢复；以下为 Plus 新增与调整（Windows 助手未移植）。
+
+### 新增
+
+- **“复制”改为“提问”**：工具栏默认动作 `copy` 迁移为 `ask`，设置加载时自动迁移旧的内置复制动作并保留顺序、启用状态与模型覆盖。提问对话框不要求选区；有选区时作为可选上下文。旧设置迁移可在 `/v1/ask` 与新默认动作上验证。
+- **统一对话窗**：结果窗本身就是对话框，原动作结果作为第一条助手回答，底部输入框自动聚焦；多轮追问追加到同一份 transcript，不再新建追问窗口。关闭窗口即清空对话、历史、摘要与图片。
+- **自动上下文压缩**：helper 在上下文超过约 18,000 字符时调用宿主 `/v1/compress` 生成滚动摘要（上限 6,000 字符），保留最近约 8,000 字符/最多 8 条原文；失败时退回只截断最近轮次。
+- **提问的自动联网查询**：宿主 `/v1/ask` 先让模型用极短判断（最多 8 tokens）决定是否需要检索；包含 URL 的提示词直接联网。需要时用 `ctx.web.search()` 取前 5 条结果，并发抓取前 3 个网页（单页 6 秒超时、正文截断 3500 字），模型回答用 `[n]` 引用并在末尾列“参考链接”；搜索失败、无结果或没有 `web` 服务时降级为普通回答。**不提供手动“联网查询”开关**，是否检索由模型根据提示词自行判断。
+- **截图提问**：工具栏固定入口打开截图对话面板，首次发送时只读读取最近一张系统截图（剪贴板图片优先，否则扫描系统截图目录或桌面中系统命名的截图文件）；不修改剪贴板、不调用 `screencapture`、不改系统设置。
+- **对话框贴图输入**：`Cmd+V` 粘贴剪贴板图片或图片文件，输入区上方显示缩略图与移除按钮；支持纯图片发送；单条消息最多 4 张、总大小 10 MB，后续追问继续携带已贴图片与对话上下文。宿主 `/v1/vision` 支持多图与文本上下文。
+- **LaTeX 公式渲染**：原生 AppKit 渲染 `$...$`、`$$...$$`、`\(...\)`、`\[...\]`，支持常见 Unicode 符号、上下标、分式、根号、矩阵、cases、aligned 与 boxed；代码块与价格写法不误判。
+- **空选区提示**：无选区时误点翻译/解释/优化/搜索/总结等动作，会再尝试取一次选区；仍为空则弹出“未检测到选取内容，请重试”的一次性提示框。
+
+### 改进
+
+- 单独长按 Control 超过阈值即可弹出工具栏，不再要求先有选区；同时按着 Cmd/Shift/Alt 时不触发。无选区仍可用“提问”“截图提问”。
+- 快捷键统一：输入框聚焦时 `Enter` 发送、`Shift+Enter` 换行；未聚焦时 `C` 复制、`R` 重新生成、`Q` 聚焦输入、`Esc` 关闭（`⌘W` 也可关闭）。安装最小 Edit 主菜单，恢复输入框的 `Cmd+C` 复制。
+- 资源：helper 泵空闲 1 秒/活跃 40 毫秒、事件队列由空变非空立即唤醒；命令文件活跃 0.4 秒/空闲 1 秒轮询；helper 单实例锁；关闭会话释放堆页。宿主只在 helper 二进制缺失时自动构建（`DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1` 可强制），避免因源码 mtime 变化在启动时重新编译并刷新授权；自动构建使用低优先级。实测空闲 Physical footprint 约 10.6 MB、8 秒 CPU 约 +0.02 秒。
+- 构建脚本兼容带空格/非 ASCII 的检出路径（编译器临时目录改到 `/tmp`，源码列表用 `find -print0 | xargs -0`）。Swift 6.4 + macOS 27.0 SDK 下 `-O` 优化器崩溃，改用 `-Osize`。
+- 设置页副标题、状态说明、触发说明、动作说明与插件元数据更新为“提问/自动联网/截图/贴图”等 Plus 文案，并新增 `ask` 图标与中英文文案。
+- 仅支持 macOS：宿主在非 macOS 平台拒绝启动 helper 并显示原因；`package.json` 声明 `os: ["darwin"]`。Windows 用户使用原版。
+
+### 验证
+
+- `sh scripts/build-macos-helper.sh` 成功（arm64，0.3.0）。
+- helper `--selftest`：PASS，字段 `ok/serviceOk/clicked/pinToggled/resizeOk/stackOk/followUpOk/commandCopyOk/contextCompressionOk/screenshotDialogOk/pastedImageOk/noticeOk/askDialogOk/done` 全为 true。
+- `node scripts/verify-host.mjs`、`verify-client-bundle.mjs`、`verify-lang.mjs`：PASS。
+- `node scripts/verify-plus.mjs`：PASS（旧复制→提问迁移、Ask 选择/历史/摘要、自动联网判断、URL 强制联网、前 3 页抓取与去脚本、搜索失败/无结果降级、多图 vision、`/v1/ask` 与 `/v1/compress`、鉴权与请求校验）。
+- `node scripts/verify-macos-helper.mjs --skip-build`：PASS。
+
+### 已知边界
+
+- Windows/Linux 不支持；Windows helper 源码仅随仓库保留，未移植 Plus 功能。
+- 自动联网依赖 DSH profile 的 `web` 服务；没有该服务时只做普通回答。截图与贴图不会落盘，但发送时会经回环服务交给宿主和所配置的模型/搜索服务。
+- helper 仍是 ad-hoc 签名，重建会改变 cdhash；macOS 27.2 及以前需按状态卡重新授权，27.3+ 按上游 0.2.6 说明在“系统与 App 保护覆盖”中管理。
+
+## 0.2.6 (2026-12-29)
+
+合并 DSH 0.4.0+ 插件页设置入口、macOS 27.3 权限拆分与零权限服务入口、macOS npm 安装后的辅助功能授权恢复。
+
+### DSH 0.4.0+ 插件页设置入口
+
+为 DSH 0.4.0 及以上增加插件页「设置」标签页入口。
+
+#### 新增
+
+- 浏览器半体读取 `window.__DSH_BOOT__.release.version`；DSH 0.4.0 及以上在保留系统设置入口的同时注册 `plugins.bundle.config`。
+- 设置页增加嵌入模式：插件页不重复显示标题，保留保存状态；系统设置页保持原样。
+
+#### 验证
+
+- `build`、`probe`、`verify-host`、`verify-client-bundle`、`verify-helper-resolve`、`verify-lang`（122 项）全部 PASS。
+- desktop profile 安装本地 link bundle，插件管理器报告 `application: applied`；用户已确认插件详情页出现设置入口、可修改参数，以及停用再启用后设置页面恢复。
+
+### macOS 27.3 权限拆分与零权限服务入口
+
+适配 macOS 27.3 权限拆分，并新增零权限服务菜单入口。
+
+#### 新增
+
+- macOS 服务菜单「用划词助手处理所选文字…」：系统把选中文字直接交给 helper，不申请 TCC 权限、不模拟 ⌘C、不安装事件 tap。可在 系统设置 → 键盘 → 键盘快捷键… → 服务 里给它设快捷键。
+- macOS 27.3 按 App 授权：支持「系统与 App 保护覆盖 → 选取 App」（只勾选需要的 App）+「输入监控」。helper 上报 `permissions.scope` 和 `permissions.inputMonitoring`，只对列表中的 App 触发；部分授权下先用 app 级 AX 选区，再用 `CGEvent.postToPid` 发 ⌘C。
+- 设置页显示 27.3 的授权范围（`scope`），新增「打开系统与 App 保护覆盖」与「打开输入监控设置」按钮和 `helper/open-input-monitoring` 路由。
+
+#### 变更
+
+- macOS 27.3 起不再自动 `tccutil reset` 或请求授权；该流程只保留给 27.2 及以前。27.3 状态卡提示在「系统与 App 保护覆盖」中手动添加，并在重建后移除旧项重新添加。
+- 权限状态帧新增 `permissions.inputMonitoring` 与 `permissions.scope`（27.3+，可选）。
+- helper app 版本 0.2.6。
+
+#### 验证
+
+- `build`、`probe`、`verify-host`（新增权限字段与路由断言）、`verify-client-bundle`、`verify-lang` PASS。
+- macOS 0.2.6 构建、selftest（`serviceOk=true`）、`verify-macos-helper --skip-build`、`verify-host-macos --skip-build` PASS。
+- `NSPerformService` 调用真实 helper 的服务入口，`helper.log` 出现 `触发 [service] app=划词助手 chars=13`。
+- 待人工验收：macOS 27.3 的「选取 App」+「输入监控」授权、长按 Control 真实链路和 full-scope 旧路径回归。
+
+### macOS npm 安装后辅助功能授权恢复
+
+修复 macOS 从 npm 安装或更新后辅助功能授权静默失效、长按无法唤起。
+
+#### 根因
+
+macOS 的辅助功能授权按 ad-hoc 签名的 cdhash 记录。npm 包首次加载会用 swiftc 重建 helper，cdhash 改变；TCC 里旧的 allowed 记录仍指向旧 cdhash，系统设置看起来还是打开的。0.2.5 的静默检查不再发授权请求，`AXIsProcessTrusted` 保持 false。
+
+#### 修复
+
+- helper 对每个新 cdhash 自动执行一次 `tccutil reset Accessibility <bundleId>`，再用带 prompt 的 `AXIsProcessTrustedWithOptions` 请求授权；记录在 `helper-state.json` 的 `accessibilityPromptedCdhash`，同一 cdhash 后续启动保持静默。
+- 设置页未授权状态新增「重新授权」；新路由 `POST /selection-assistant/helper/request-accessibility` 写 `request-accessibility` 命令，让 helper 清旧记录并重新请求系统授权。
+- 状态卡未授权文案说明重建会改变 ad-hoc 签名，并保留「打开辅助功能设置」。
+
+#### 验证
+
+- `probe`、`verify-host`（含新路由断言）、`verify-client-bundle`、`verify-lang` PASS。
+- 0.2.6 macOS universal 构建、codesign、`verify-macos-helper --skip-build` PASS。
+- 待人工验收：0.2.6 首次启动的系统授权弹窗、授权后长按 Control 的实机链路。
+
 ## 0.2.5 (2026-11-15)
 
 修复 macOS 每次启动重复弹出辅助功能权限提示。

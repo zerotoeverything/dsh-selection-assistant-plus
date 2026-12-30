@@ -1,5 +1,7 @@
 import AppKit
 import ApplicationServices
+import Security
+import Darwin
 
 struct HookEvent {
     enum Kind {
@@ -20,10 +22,79 @@ struct HookEvent {
 }
 
 enum Permissions {
+    /// Permission state reported by macOS 27.3+. Older systems keep the
+    /// legacy Accessibility-only state (nil from `modernSnapshot`).
+    struct Snapshot: Equatable {
+        var accessibility: Bool
+        var inputMonitoring: Bool
+        var scope: String
+    }
+
     static func accessibilityTrusted(prompt: Bool) -> Bool {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         let options = [key: prompt] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
+    }
+
+    /// Resolve a HIServices CFString constant at runtime. The 27.3 SDK symbols
+    /// are not present when building with an older SDK, so look them up in the
+    /// loaded frameworks instead of linking against them.
+    @available(macOS 27.3, *)
+    private static func trustConstant(_ name: String) -> String? {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }
+        guard let raw = symbol.assumingMemoryBound(to: UnsafeRawPointer?.self).pointee else { return nil }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    /// macOS 27.3 split Device Control and Data Access into Accessibility
+    /// (assistive apps only) and System & App Protection Override. Its support
+    /// is app-scoped via kAXTrustedCheckOptionTargetBundleIdentifier.
+    @available(macOS 27.3, *)
+    static func allApplicationsTrusted() -> Bool {
+        guard let targetKey = trustConstant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+              let target = trustConstant("kAXTrustedCheckTargetAllApplications") else { return false }
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let options: [String: Any] = [targetKey: target, promptKey: false]
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
+    /// Whether the current process may read the named app's accessibility
+    /// data. Returns false when the app is not in the Choose Apps list. For an
+    /// Ask First target the system may still ask on the first AX request.
+    @available(macOS 27.3, *)
+    static func targetTrusted(bundleId: String) -> Bool {
+        guard !bundleId.isEmpty else { return false }
+        guard let targetKey = trustConstant("kAXTrustedCheckOptionTargetBundleIdentifier") else { return false }
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let options: [String: Any] = [targetKey: bundleId, promptKey: false]
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
+    /// nil on systems before macOS 27.3 where the old Accessibility check applies.
+    static func modernSnapshot() -> Snapshot? {
+        guard #available(macOS 27.3, *) else { return nil }
+        let anyTrusted = AXIsProcessTrusted()
+        let allTrusted = allApplicationsTrusted()
+        let scope = allTrusted ? "all" : (anyTrusted ? "some" : "none")
+        return Snapshot(
+            accessibility: anyTrusted,
+            inputMonitoring: CGPreflightListenEventAccess(),
+            scope: scope
+        )
+    }
+
+    /// The cdhash of this app's ad-hoc signature. TCC keys Accessibility to it,
+    /// so every rebuild gets a different identity. Nil when it cannot be read.
+    static func codeDirectoryHash() -> String? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let data = dict[kSecCodeInfoUnique as String] as? Data else { return nil }
+        return data.map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -271,32 +342,38 @@ final class SelectionMonitor {
     }
 
     /// Sends Cmd+C without disturbing a physically held Control key.
-    func sendCmdC() {
+    func sendCmdC(toPid: pid_t? = nil) {
         let controlHeld = currentFlags().contains(.maskControl)
         if controlHeld {
-            postKey(CGKeyCode(59), down: false, flags: [])
+            postKey(CGKeyCode(59), down: false, flags: [], toPid: toPid)
             usleep(6000)
         }
-        postKey(CGKeyCode(55), down: true, flags: [.maskCommand])
+        postKey(CGKeyCode(55), down: true, flags: [.maskCommand], toPid: toPid)
         usleep(6000)
-        postKey(CGKeyCode(8), down: true, flags: [.maskCommand])
+        postKey(CGKeyCode(8), down: true, flags: [.maskCommand], toPid: toPid)
         usleep(8000)
-        postKey(CGKeyCode(8), down: false, flags: [.maskCommand])
+        postKey(CGKeyCode(8), down: false, flags: [.maskCommand], toPid: toPid)
         usleep(6000)
-        postKey(CGKeyCode(55), down: false, flags: [])
+        postKey(CGKeyCode(55), down: false, flags: [], toPid: toPid)
         usleep(6000)
         if controlHeld {
-            postKey(CGKeyCode(59), down: true, flags: [.maskControl])
+            postKey(CGKeyCode(59), down: true, flags: [.maskControl], toPid: toPid)
         }
     }
 
-    private func postKey(_ keyCode: CGKeyCode, down: Bool, flags: CGEventFlags) {
+    private func postKey(_ keyCode: CGKeyCode, down: Bool, flags: CGEventFlags, toPid: pid_t? = nil) {
         guard let source = CGEventSource(stateID: .hidSystemState),
               let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else {
             return
         }
         event.flags = flags
         event.setIntegerValueField(.eventSourceUserData, value: magic)
-        event.post(tap: .cghidEventTap)
+        if let pid = toPid {
+            // Per-target System & App Protection Override allows posting to a
+            // granted app, while CGEventPost to the HID stream is dropped.
+            event.postToPid(pid)
+        } else {
+            event.post(tap: .cghidEventTap)
+        }
     }
 }

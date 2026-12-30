@@ -1,26 +1,30 @@
 {
-  "name": "dsh-selection-assistant",
-  "version": "0.2.5",
-  "description": "Global selection assistant for DeepSeek Harness: select text in any Windows or macOS app, hold Ctrl (Control on macOS), and run DeepSeek actions from a floating toolbar.",
+  "name": "dsh-selection-assistant-plus",
+  "version": "0.3.0",
+  "description": "macOS Plus fork of the DeepSeek Harness selection assistant: unified follow-up dialog, LaTeX math, screenshot and pasted-image questions, AI-triggered web search with citations, and automatic long-conversation compression.",
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",
     "selection-assistant",
-    "translate",
-    "windows",
     "macos",
     "swift",
-    "global-hook"
+    "global-hook",
+    "ask",
+    "web-search",
+    "screenshot",
+    "latex",
+    "vision",
+    "plus"
   ],
   "license": "MIT",
-  "author": "evanliu3594",
+  "author": "zerotoeverything",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/evanliu3594/dsh-selection-assistant.git"
+    "url": "git+https://github.com/zerotoeverything/dsh-selection-assistant-plus.git"
   },
-  "homepage": "https://github.com/evanliu3594/dsh-selection-assistant#readme",
+  "homepage": "https://github.com/zerotoeverything/dsh-selection-assistant-plus#readme",
   "bugs": {
-    "url": "https://github.com/evanliu3594/dsh-selection-assistant/issues"
+    "url": "https://github.com/zerotoeverything/dsh-selection-assistant-plus/issues"
   },
   "type": "module",
   "main": "lib/index.js",
@@ -48,7 +52,8 @@
     "helper/lib/SelectionHook.cs",
     "helper/lib/Ui.ps1",
     "helper/macos/README.md",
-    "helper/macos/Sources"
+    "helper/macos/Sources",
+    "NOTICE.md"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -59,7 +64,8 @@
     "verify:host:macos": "node scripts/verify-host-macos.mjs",
     "build:mac-helper": "sh scripts/build-macos-helper.sh",
     "probe": "node scripts/probe.mjs",
-    "helper:test": "pwsh -NoProfile -ExecutionPolicy Bypass -File helper/selftest.ps1"
+    "helper:test": "pwsh -NoProfile -ExecutionPolicy Bypass -File helper/selftest.ps1",
+    "verify:plus": "node scripts/verify-plus.mjs"
   },
   "dsh": {
     "bundle": {
@@ -68,5 +74,14 @@
     "client": {
       "platform": "web"
     }
-  }
+  },
+  "contributors": [
+    {
+      "name": "evanliu3594",
+      "url": "https://github.com/evanliu3594"
+    }
+  ],
+  "os": [
+    "darwin"
+  ]
 }

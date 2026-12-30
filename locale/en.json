@@ -1,11 +1,11 @@
 {
   "meta": {
-    "title": "Selection assistant",
-    "description": "Select text in any Windows or macOS app, hold Ctrl (Control on macOS), and run DeepSeek actions from a floating toolbar."
+    "title": "Selection Assistant +Plus",
+    "description": "macOS-only enhanced fork of the DSH selection assistant: hold Control for a floating toolbar and one unified follow-up dialog, with translation, explanation, optimization, AI-decided web search with citations, screenshot and pasted-image questions, and LaTeX rendering. Conversations stay in memory only."
   },
-  "section": "Selection assistant",
+  "section": "Selection Assistant +Plus",
   "page": {
-    "title": "Selection assistant",
-    "subtitle": "Select text in any app, hold Ctrl (Control on macOS), and pick an action. The toolbar and result window float above every application."
+    "title": "Selection Assistant +Plus",
+    "subtitle": "macOS-enhanced fork of evanliu3594/dsh-selection-assistant (MIT): hold Control for the toolbar, unified follow-up dialog, Ask with automatic web search, screenshots, and pasted images."
   }
 }

@@ -23,7 +23,13 @@ import {
   type LlmServiceLike,
   type WebServiceLike,
 } from './llm.js'
-import { BUNDLE_VERSION, HelperManager, openAccessibilitySettings, type SubprocessServiceLike } from './helper.js'
+import {
+  BUNDLE_VERSION,
+  HelperManager,
+  openAccessibilitySettings,
+  openInputMonitoringSettings,
+  type SubprocessServiceLike,
+} from './helper.js'
 import { ActionServer, createSettingsHandler, type ServerDeps, type WebServerLike } from './server.js'
 import { PluginLogger } from './log.js'
 import { ROUTE_PREFIX, type HelperStatus, type Settings } from './contract.js'
@@ -111,19 +117,21 @@ export function apply(rawCtx: unknown, config: Config = {}): void {
     logger,
     helperPath: () => helperManager?.executablePath ?? '',
     helperKind: () => helperManager?.kind ?? 'none',
-    platformSupported: () => helperManager?.kind !== 'none' && (helperManager?.scriptPresent ?? false),
+    // Plus is a macOS-only fork: the Windows helper has not been ported to the
+    // Ask action, unified dialog, screenshot/pasted-image input or math rendering.
+    platformSupported: () => process.platform === 'darwin' && helperManager?.kind === 'swift' && (helperManager?.scriptPresent ?? false),
     platformReason: () => {
-      if (helperManager?.kind === 'powershell') {
-        if (helperManager.scriptPresent !== true) return '插件包内缺少 helper/SelectionAssistant.ps1。'
-        return ''
+      if (process.platform !== 'darwin') {
+        return '划词助手 +Plus 仅支持 macOS 13.1 及以上；Windows 请安装原版 dsh-selection-assistant。'
       }
       if (helperManager?.kind === 'swift') {
         if (helperManager.scriptPresent !== true) return '插件包内缺少 helper/macos/Sources。'
         return ''
       }
-      return '划词助手支持 Windows 10/11 与 macOS 13.1 及以上。'
+      return '划词助手 +Plus 仅支持 macOS 13.1 及以上。'
     },
     openPermissions: () => openAccessibilitySettings(),
+    openInputMonitoring: () => openInputMonitoringSettings(),
     onSettingsSaved: (next: Settings) => {
       logger.setLevel(next.advanced.logLevel)
       llm.invalidate()
@@ -154,6 +162,10 @@ export function apply(rawCtx: unknown, config: Config = {}): void {
       logger.error(`action server failed to start: ${error instanceof Error ? error.message : String(error)}`)
     }
     if (disposed) return
+    if (process.platform !== 'darwin') {
+      logger.warn(deps.platformReason())
+      return
+    }
     try {
       await helperManager?.start()
     } catch (error) {
@@ -210,7 +222,13 @@ export {
   interpretChunk,
   toLlmError,
 } from './llm.js'
-export { HelperManager, BUNDLE_VERSION, helperKindForPlatform, openAccessibilitySettings } from './helper.js'
+export {
+  HelperManager,
+  BUNDLE_VERSION,
+  helperKindForPlatform,
+  openAccessibilitySettings,
+  openInputMonitoringSettings,
+} from './helper.js'
 export { ActionServer, buildState, createSettingsHandler, settingsRoutePaths } from './server.js'
 export { PluginLogger } from './log.js'
 export { PREVIEW_TEXT, ROUTE_PREFIX } from './contract.js'
