@@ -266,7 +266,7 @@ const server = new ActionServer({
   dataDir,
   logPath: join(dataDir, 'helper.log'),
   pluginLogPath: join(dataDir, 'plugin.log'),
-  version: '0.3.0-test',
+  version: '0.3.1-test',
   settings: store,
   llm: bridgeWithWeb,
   helper: helperStub,

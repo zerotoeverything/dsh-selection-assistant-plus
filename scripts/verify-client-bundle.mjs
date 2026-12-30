@@ -144,7 +144,7 @@ check(modern.injections.includes('plugins.bundle.config'), '0.4.0 must inject pl
 check(modern.injections.includes('settings.section'), '0.4.0 must keep settings.section')
 const modernBundle = modern.registrations.find((spec) => spec.name === 'plugins.bundle.config')
 check(modernBundle !== undefined, '0.4.0 registered no plugins.bundle.config')
-check(modernBundle?.key === 'dsh-selection-assistant', `plugins.bundle.config key is ${JSON.stringify(modernBundle?.key)}, expected "dsh-selection-assistant"`)
+check(modernBundle?.key === pkg.name, `plugins.bundle.config key is ${JSON.stringify(modernBundle?.key)}, expected ${JSON.stringify(pkg.name)}`)
 check(modernBundle?.locale === 'selection-assistant', `plugins.bundle.config locale is ${JSON.stringify(modernBundle?.locale)}, expected "selection-assistant"`)
 check(typeof modernBundle?.component === 'function', 'plugins.bundle.config registration has no component')
 let summaryView

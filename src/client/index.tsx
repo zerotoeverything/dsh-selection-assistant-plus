@@ -101,7 +101,7 @@ export function apply(ctx: Context): void {
   client.slots.inject('plugins.bundle.config', () => client.slots.register(
     {
       name: 'plugins.bundle.config',
-      key: 'dsh-selection-assistant',
+      key: 'dsh-selection-assistant-plus',
       locale: NS,
       inject: () => ({ t, api }),
     },

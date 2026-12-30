@@ -76,10 +76,10 @@ target: https://github.com/zerotoeverything/dsh-selection-assistant-plus
 dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus
 
 # 方式三：预编译包（GitHub Release，内含 arm64 + x86_64 通用 helper，无需 Xcode）
-dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus/releases/download/v0.3.0/dsh-selection-assistant-plus-0.3.0.tgz
+dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus/releases/download/v0.3.1/dsh-selection-assistant-plus-0.3.1.tgz
 ```
 
-Plus 版当前通过 GitHub 仓库与 GitHub Release 分发，尚未发布到 npm。源码安装时 `helper/macos/bin` 不在 git 中，首次加载会自动编译 helper（需要 Xcode Command Line Tools）；预编译包已包含 universal helper，无需本地编译。`dsh-selection-assistant-plus-0.3.0.tgz` 的 SHA-256 为 `13f033e1aa3366db87ec472476a18cf0481c00910dd8054536cf3a3f0f6e5a94`。本地开发时可以先克隆仓库，再把克隆目录交给 `install_bundle` 或 `dsh plugin add`，用 `link:` 安装便于改代码。本地卸载、重装与踩坑见 [references/install.md](references/install.md)。
+Plus 版当前通过 GitHub 仓库与 GitHub Release 分发，尚未发布到 npm。源码安装时 `helper/macos/bin` 不在 git 中，首次加载会自动编译 helper（需要 Xcode Command Line Tools）；预编译包已包含 universal helper，无需本地编译。本地开发时可以先克隆仓库，再把克隆目录交给 `install_bundle` 或 `dsh plugin add`，用 `link:` 安装便于改代码。本地卸载、重装与踩坑见 [references/install.md](references/install.md)。
 
 插件管理器通常热应用安装和卸载，返回 `application: applied` 即生效。设置页没有「划词助手」入口时，完整重启 DeepSeek Harness；只刷新页面不够。DSH 0.4.0 及以上也可在 插件（Plugins）→ 划词助手 → 设置标签页确认入口。首次加载时插件会：
 
@@ -262,10 +262,10 @@ tccutil reset ListenEvent com.evanliu3594.dsh-selection-assistant.helper
 | 提问没有联网 | 先确认当前 profile 的 `web` 服务可用；模型判断不需要联网，或提示词本身不需要外部信息时不会搜索。提示词包含 `https://` 时会直接联网。搜索失败/无结果会降级为普通回答并显示提示 |
 | 贴图没有反应 | 先聚焦输入框再按 `Cmd+V`；只接受 PNG/JPEG/WebP/GIF 图片或图片文件，单条最多 4 张、总大小 10 MB。超过上限会拒绝发送 |
 | 截图提问提示找不到截图 | 它只读取最近一张系统截图，不会实时截屏。先按系统截图快捷键把截图放到剪贴板，或保存到系统截图目录/桌面后再试 |
-| macOS 27.3 状态卡提示未授权 | 打开「系统与 App 保护覆盖」，添加 `SelectionAssistant` 并选「选取 App」，只勾选需要的 App；再到「输入监控」允许它，点「重启助手」。0.2.6 起不再自动弹授权框，Plus 0.3.0 相同 |
+| macOS 27.3 状态卡提示未授权 | 打开「系统与 App 保护覆盖」，添加 `SelectionAssistant` 并选「选取 App」，只勾选需要的 App；再到「输入监控」允许它，点「重启助手」。0.2.6 起不再自动弹授权框，Plus 0.3.1 相同 |
 | macOS 27.3 长按 Control 没反应 | 在「系统与 App 保护覆盖 → 选取 App」里加入当前 App；再确认「输入监控」里已允许 `SelectionAssistant`，然后点「重启助手」。也可以改用服务菜单入口 |
 | macOS 27.2 及以前提示「需要辅助功能权限」 | 点「重新授权」，按系统弹窗打开系统设置并打开 SelectionAssistant 开关；仍失败时点「打开辅助功能设置」手动添加 app，或重启助手 |
-| 每次启动 DSH 都弹辅助功能提示（27.2 及以前） | 0.2.6 起每个新 cdhash 只自动请求一次（授权前）；授权后不应再弹。反复弹时确认 helper app 已是 0.3.0，并检查是否设置了 `DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1` 导致重复重建 |
+| 每次启动 DSH 都弹辅助功能提示（27.2 及以前） | 0.2.6 起每个新 cdhash 只自动请求一次（授权前）；授权后不应再弹。反复弹时确认 helper app 已是 0.3.1，并检查是否设置了 `DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1` 导致重复重建 |
 | macOS 状态卡提示无法构建助手 | 运行 `xcode-select --install`，装完点「重启助手」；或手动运行 `sh scripts/build-macos-helper.sh` 看编译错误 |
 | 状态卡为「错误」，助手 15 秒未就绪 | 设置 → 高级 → 查看日志；读数据目录下的 `helper.log` |
 | 长按没有反应 | 确认 DSH 正在运行、助手状态为「运行中」；macOS 27.3 确认当前 App 已加入「选取 App」并允许输入监控，27.2 及以前确认辅助功能已授权 |

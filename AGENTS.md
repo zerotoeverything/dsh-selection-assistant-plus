@@ -66,7 +66,7 @@
 
 ## 6. 当前状态
 
-最新发布 0.3.0（2026-12-30，Plus）：基于上游 0.2.6，新增统一对话窗/多轮追问、自动上下文摘要、提问（模型自行判断联网、附带参考链接并失败降级）、截图与贴图输入、LaTeX 渲染、空选区提示、快捷键与资源优化。仅 macOS。验证：helper selftest 全绿、`verify-host` / `verify-client-bundle` / `verify-plus` / `verify-lang` / `verify-macos-helper --skip-build` PASS。
+最新发布 0.3.1（2026-12-30，Plus）：修正包名变更后的 bundle 模块名（`cordis.patch.yml`）与插件页设置 key（`plugins.bundle.config`），取代有加载问题的 0.3.0；功能与 0.3.0 相同。基于上游 0.2.6，仅 macOS。验证：helper selftest 全绿、`verify-host` / `verify-client-bundle` / `verify-plus` / `verify-lang` / `verify-macos-helper --skip-build` PASS。
 
 ## 7. 参考
 

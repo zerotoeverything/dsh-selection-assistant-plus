@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.1 — 包名修正（2026-12-30）
+
+修复包名改为 `dsh-selection-assistant-plus` 后，两处仍引用旧包名导致全新安装无法正确加载/绑定设置页的问题。0.3.1 与 0.3.0 的功能相同，**0.3.0 的 Release 与市场提交已被本版本取代**。
+
+### 修复
+
+- `cordis.patch.yml` 中 bundle 插入行的模块名从 `dsh-selection-assistant` 改为 `dsh-selection-assistant-plus`；全新 profile 只安装 Plus 包时，DSH 能解析到正确的 bundle 模块。
+- 浏览器半体 `plugins.bundle.config` 注册 key 从 `dsh-selection-assistant` 改为 `dsh-selection-assistant-plus`；DSH 0.4.0+ 插件页的“设置”标签页会绑定到 Plus 插件卡片。
+- `scripts/verify-client-bundle.mjs` 不再硬编码旧 key，改为读取 `package.json` 的 `name` 做断言，避免以后重命名再次漂移。
+
+### 验证
+
+- `verify-client-bundle`、`verify-host`、`verify-plus`、`verify-lang` PASS。
+- 全新隔离 profile 安装 0.3.1 tarball 后，`--dump-config` 的截断模块名为 `dsh-selection-assistant-plus`，与 profile 依赖和插件页设置 key 一致。
+- macOS helper 重新构建并运行 selftest 全项 PASS。
+
 ## 0.3.0 — 划词助手 +Plus（2026-12-30）
 
 基于 [evanliu3594/dsh-selection-assistant](https://github.com/evanliu3594/dsh-selection-assistant) **0.2.6**（MIT，原作者 evanliu3594）的 macOS 增强版。保留上游 0.2.6 的 DSH 0.4.0+ 插件页设置入口、macOS 27.3 权限拆分与零权限服务菜单、ad-hoc 签名变化后的授权恢复；以下为 Plus 新增与调整（Windows 助手未移植）。
