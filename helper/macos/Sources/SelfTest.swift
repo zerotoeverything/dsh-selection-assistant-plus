@@ -203,6 +203,15 @@ final class SelfTestRunner {
                     doneAt = current
                     controller.logger.info("自测本地样例流完成")
                     resultContentBeforeFollowUp = result.contentText
+                    let renderedText = result.selfTestRenderedText
+                    if renderedText.contains("## ") || renderedText.contains("|---") || renderedText.contains("**") {
+                        error = "Markdown 标题/表格未渲染，仍残留原始标记"
+                        controller.logger.error(error)
+                    } else if result.selfTestTableRowCount < 4 {
+                        error = "Markdown 表格未在结果窗中渲染（行数 \(result.selfTestTableRowCount)）"
+                        controller.logger.error(error)
+                    }
+                    result.selfTestScrollToTop()
                     captureResult(controller)
                     result.selfTestSubmitFollowUp("这个公式里的 $c$ 表示什么？")
                     step = 4
@@ -547,6 +556,7 @@ final class SelfTestRunner {
     @discardableResult
     private func writeResult(_ controller: AppController) -> Bool {
         let fileManager = FileManager.default
+        let markdownOk = SelfTestRunner.markdownRenderOk()
         let toolbarValid = !toolbarShot.isEmpty && fileManager.fileExists(atPath: toolbarShot) && toolbarSize.width >= 50 && toolbarSize.height >= 20
         let resultValid = !resultShot.isEmpty && fileManager.fileExists(atPath: resultShot) && resultSize.width >= 50 && resultSize.height >= 20
         let followUpValid = !followUpShot.isEmpty && fileManager.fileExists(atPath: followUpShot) && followUpSize.width >= 50 && followUpSize.height >= 20
@@ -555,11 +565,12 @@ final class SelfTestRunner {
         let pastedImageValid = !pastedImageShot.isEmpty && fileManager.fileExists(atPath: pastedImageShot) && pastedImageSize.width >= 50 && pastedImageSize.height >= 20
         let askDialogValid = !askDialogShot.isEmpty && fileManager.fileExists(atPath: askDialogShot) && askDialogSize.width >= 50 && askDialogSize.height >= 20
         let streamDone = controller.result?.isDone ?? false
-        let ok = serviceOk && clicked && pinToggled && resizeOk && stackOk && followUpOk && commandCopyOk && contextCompressionOk && screenshotDialogOk && pastedImageOk && noticeOk && askDialogOk && streamDone && error.isEmpty && toolbarValid && resultValid && followUpValid && screenshotDialogValid && noticeValid && pastedImageValid && askDialogValid
+        let ok = serviceOk && clicked && pinToggled && resizeOk && stackOk && followUpOk && commandCopyOk && contextCompressionOk && screenshotDialogOk && pastedImageOk && noticeOk && askDialogOk && markdownOk && streamDone && error.isEmpty && toolbarValid && resultValid && followUpValid && screenshotDialogValid && noticeValid && pastedImageValid && askDialogValid
 
         let payload: [String: Any] = [
             "ok": ok,
             "serviceOk": serviceOk,
+            "markdownOk": markdownOk,
             "clicked": clicked,
             "pinToggled": pinToggled,
             "resizeOk": resizeOk,
@@ -633,5 +644,62 @@ final class SelfTestRunner {
     private static func rectArray(_ rect: NSRect?) -> [Int] {
         guard let rect else { return [] }
         return [Int(rect.origin.x.rounded()), Int(rect.origin.y.rounded()), Int(rect.size.width.rounded()), Int(rect.size.height.rounded())]
+    }
+
+    /// Verify the Markdown renderer turns heading/table/list markup into real
+    /// attributed blocks (no raw `##` / `|---` / `**` leaking into the text)
+    /// and that tables fit narrow and wide containers.
+    private static func markdownRenderOk() -> Bool {
+        let sample = """
+        ## 主要差异
+
+        | 维度 | CLI | 桌面版（App） |
+        |---|---|---|
+        | 形态 | 终端 TUI，键盘驱动 | 独立 GUI 应用 |
+        | 可脚本化 | **强**：codex exec | 弱 |
+
+        - 一级
+          - 二级
+
+        1. 第一步
+        """
+        let rendered = MarkdownRenderer.render(sample, palette: .light)
+        let plain = rendered.string
+        guard !plain.contains("##"), !plain.contains("|---"), !plain.contains("**"), !plain.contains("- 一级") else {
+            return false
+        }
+        guard plain.contains("终端 TUI") && plain.contains("独立 GUI 应用") && plain.contains("第一步") else {
+            return false
+        }
+        let headingRange = (plain as NSString).range(of: "主要差异")
+        guard headingRange.location != NSNotFound,
+              let headingFont = rendered.attribute(.font, at: headingRange.location, effectiveRange: nil) as? NSFont,
+              headingFont.pointSize >= 16 else {
+            return false
+        }
+        var cells = Set<ObjectIdentifier>()
+        var rows = Set<Int>()
+        rendered.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: rendered.length)) { value, _, _ in
+            guard let style = value as? NSParagraphStyle else { return }
+            for textBlock in style.textBlocks {
+                if let tableBlock = textBlock as? NSTextTableBlock {
+                    cells.insert(ObjectIdentifier(tableBlock))
+                    rows.insert(tableBlock.startingRow)
+                }
+            }
+        }
+        guard cells.count == 9, rows == Set([0, 1, 2]) else { return false }
+        for width in [CGFloat(760), CGFloat(380)] {
+            let storage = NSTextStorage(attributedString: rendered)
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            layout.addTextContainer(container)
+            storage.addLayoutManager(layout)
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container)
+            guard used.height > 0, used.maxX <= width + 1 else { return false }
+        }
+        return true
     }
 }

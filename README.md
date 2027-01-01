@@ -10,6 +10,8 @@ macOS 专属的 DeepSeek Harness 划词助手增强版。它在原版 **0.2.6** 
 
 [![GitHub](https://img.shields.io/badge/GitHub-zerotoeverything-181717?logo=github)](https://github.com/zerotoeverything/dsh-selection-assistant-plus) ![平台](https://img.shields.io/badge/platform-macOS-blue) ![许可](https://img.shields.io/badge/license-MIT-green) ![类型](https://img.shields.io/badge/type-DSH%20bundle-green)
 
+![划词助手 +Plus Markdown 标题与表格渲染（本地自测截图）](docs/preview-markdown.png)
+
 ![划词助手 +Plus 提问对话框（本地自测截图）](docs/preview-ask.png)
 
 ## Plus 版与原版的区别
@@ -24,7 +26,7 @@ macOS 专属的 DeepSeek Harness 划词助手增强版。它在原版 **0.2.6** 
 | 追问上下文 | 无多轮追问 | 多轮历史 + 滚动摘要；上下文超过约 18,000 字符时自动压缩旧轮次，压缩失败则只保留最近轮次 |
 | 联网查询 | 搜索动作打开浏览器 | 提问时由模型自行判断是否检索；需要时用 DSH 的 `ctx.web` 搜索并抓取前 3 个网页，回答用 `[n]` 引用并附参考链接；失败/无结果自动降级为普通回答，没有手动开关 |
 | 截图与图片 | 仅文本 | **截图提问**（只读最近一张系统截图）与 **对话框 `Cmd+V` 贴图/图片文件**；单条消息最多 4 张、总大小 10 MB；无文字时默认“请描述并分析这张图片。” |
-| 数学公式 | 纯文本/Markdown | 原生 LaTeX 渲染：`$...$`、`$$...$$`、`\(...\)`、`\[...\]`，支持分式、根号、上下标、矩阵、cases 等常见写法 |
+| Markdown 排版 | 按纯文本/Markdown 源码显示 | 渲染标题层级（`#`–`######`）、GitHub 管道表格（真实单元格、表头底色、边框、对齐）、嵌套/有序/勾选列表、粗体、行内代码、代码块、分隔线和 LaTeX 公式（`$...$`、`$$...$$`、`\(...\)`、`\[...\]`，支持分式、根号、上下标、矩阵、cases 等） |
 | 无选区触发 | 取不到文本时不弹工具栏 | 单独长按 Control 也能弹出工具栏，可直接用“提问”“截图提问”；误点需要文本的动作时弹出“未检测到选取内容，请重试”提示 |
 | 快捷键 | 基础按键 | 输入框聚焦时 `Enter` 发送、`Shift+Enter` 换行；未聚焦时 `C` 复制、`R` 重新生成、`Q` 聚焦输入、`Esc` 关闭；补齐 Edit 主菜单，修复 `Cmd+C` |
 | 资源 | 启动时按源码 mtime 重编译 helper | 仅缺失二进制时自动编译（可用 `DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1` 强制）；自适应泵空闲 1 秒/活跃 40 毫秒；helper 单实例锁；上次实测空闲 Physical footprint 约 10.6 MB、8 秒 CPU 约 +0.02 s |
@@ -39,6 +41,7 @@ Plus 版保留的上游 0.2.6 能力：DSH 0.4.0+ 插件页设置标签页、mac
 - 工具栏上的每个动作都是一次模型调用：默认启用翻译、解释、总结、搜索、提问（原“复制”位置），润色默认关闭。
 - 翻译动作按「目标语言 / 备选语言」自动分流：本地先判断选中文字的语言，非目标语言译成目标语言，已经是目标语言则译成备选语言；两者相同时，目标语言原文直接报错「目标语言与源语言重叠」，不调用模型。判断不了的语言交给模型处理。
 - 结果窗流式显示 DeepSeek 输出，可复制、重新生成、调整大小、钉在最前；跟随工具栏、置顶、失焦可自动关闭。
+- Markdown 输出不再以源码显示：标题按层级排版，管道表格渲染为带表头底色、边框和对齐的真实表格，列表支持嵌套/有序/勾选，公式走原生 LaTeX 渲染。
 - 结果窗从首次弹出起就是对话框形式：原动作结果作为第一条助手回答，下方输入框自动聚焦；用户直接输入追问或新提示词即可在同一个对话框内继续，模型带着原选中文字、原回答和此前追问历史继续回答，不再新建窗口，也不覆盖已有内容。
 - 长对话超出上下文预算时自动调用模型把较早的追问轮次压缩成滚动摘要，仅保留最近轮次原文继续追问；压缩失败时退回为只携带最近轮次。
 - 工具栏提供“截图提问”：点击后在对话面板输入问题或提示词再发送，helper 才读取最近一张系统截图（剪贴板图片优先，否则回退到截图保存目录或桌面中按系统命名的最新截图），按提示词交给当前模型处理；只读读取，不修改剪贴板、不调用截图命令、不改系统设置。
@@ -76,7 +79,7 @@ target: https://github.com/zerotoeverything/dsh-selection-assistant-plus
 dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus
 
 # 方式三：预编译包（GitHub Release，内含 arm64 + x86_64 通用 helper，无需 Xcode）
-dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus/releases/download/v0.3.1/dsh-selection-assistant-plus-0.3.1.tgz
+dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus/releases/download/v0.3.2/dsh-selection-assistant-plus-0.3.2.tgz
 ```
 
 Plus 版当前通过 GitHub 仓库与 GitHub Release 分发，尚未发布到 npm。源码安装时 `helper/macos/bin` 不在 git 中，首次加载会自动编译 helper（需要 Xcode Command Line Tools）；预编译包已包含 universal helper，无需本地编译。本地开发时可以先克隆仓库，再把克隆目录交给 `install_bundle` 或 `dsh plugin add`，用 `link:` 安装便于改代码。本地卸载、重装与踩坑见 [references/install.md](references/install.md)。
@@ -262,10 +265,10 @@ tccutil reset ListenEvent com.evanliu3594.dsh-selection-assistant.helper
 | 提问没有联网 | 先确认当前 profile 的 `web` 服务可用；模型判断不需要联网，或提示词本身不需要外部信息时不会搜索。提示词包含 `https://` 时会直接联网。搜索失败/无结果会降级为普通回答并显示提示 |
 | 贴图没有反应 | 先聚焦输入框再按 `Cmd+V`；只接受 PNG/JPEG/WebP/GIF 图片或图片文件，单条最多 4 张、总大小 10 MB。超过上限会拒绝发送 |
 | 截图提问提示找不到截图 | 它只读取最近一张系统截图，不会实时截屏。先按系统截图快捷键把截图放到剪贴板，或保存到系统截图目录/桌面后再试 |
-| macOS 27.3 状态卡提示未授权 | 打开「系统与 App 保护覆盖」，添加 `SelectionAssistant` 并选「选取 App」，只勾选需要的 App；再到「输入监控」允许它，点「重启助手」。0.2.6 起不再自动弹授权框，Plus 0.3.1 相同 |
+| macOS 27.3 状态卡提示未授权 | 打开「系统与 App 保护覆盖」，添加 `SelectionAssistant` 并选「选取 App」，只勾选需要的 App；再到「输入监控」允许它，点「重启助手」。0.2.6 起不再自动弹授权框，Plus 0.3.2 相同 |
 | macOS 27.3 长按 Control 没反应 | 在「系统与 App 保护覆盖 → 选取 App」里加入当前 App；再确认「输入监控」里已允许 `SelectionAssistant`，然后点「重启助手」。也可以改用服务菜单入口 |
 | macOS 27.2 及以前提示「需要辅助功能权限」 | 点「重新授权」，按系统弹窗打开系统设置并打开 SelectionAssistant 开关；仍失败时点「打开辅助功能设置」手动添加 app，或重启助手 |
-| 每次启动 DSH 都弹辅助功能提示（27.2 及以前） | 0.2.6 起每个新 cdhash 只自动请求一次（授权前）；授权后不应再弹。反复弹时确认 helper app 已是 0.3.1，并检查是否设置了 `DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1` 导致重复重建 |
+| 每次启动 DSH 都弹辅助功能提示（27.2 及以前） | 0.2.6 起每个新 cdhash 只自动请求一次（授权前）；授权后不应再弹。反复弹时确认 helper app 已是 0.3.2，并检查是否设置了 `DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1` 导致重复重建 |
 | macOS 状态卡提示无法构建助手 | 运行 `xcode-select --install`，装完点「重启助手」；或手动运行 `sh scripts/build-macos-helper.sh` 看编译错误 |
 | 状态卡为「错误」，助手 15 秒未就绪 | 设置 → 高级 → 查看日志；读数据目录下的 `helper.log` |
 | 长按没有反应 | 确认 DSH 正在运行、助手状态为「运行中」；macOS 27.3 确认当前 App 已加入「选取 App」并允许输入监控，27.2 及以前确认辅助功能已授权 |

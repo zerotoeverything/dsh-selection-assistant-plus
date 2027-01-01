@@ -66,7 +66,7 @@
 
 ## 6. 当前状态
 
-最新发布 0.3.1（2026-12-30，Plus）：修正包名变更后的 bundle 模块名（`cordis.patch.yml`）与插件页设置 key（`plugins.bundle.config`），取代有加载问题的 0.3.0；功能与 0.3.0 相同。基于上游 0.2.6，仅 macOS。验证：helper selftest 全绿、`verify-host` / `verify-client-bundle` / `verify-plus` / `verify-lang` / `verify-macos-helper --skip-build` PASS。
+最新发布 0.3.2（2026-12-30，Plus）：Markdown 渲染新增标题层级（`#`–`######`）、GitHub 管道表格（真实 `NSTextTable` 表格、表头底色/边框/对齐）、嵌套/有序/勾选列表和分隔线；修复对话框把 `## 标题` 与 `| 表格 |` 原样输出的问题。基于上游 0.2.6，仅 macOS。验证：helper selftest 含 `markdownOk` 全绿、`verify-host` / `verify-client-bundle` / `verify-plus` / `verify-lang` / `verify-macos-helper --skip-build` PASS。
 
 ## 7. 参考
 

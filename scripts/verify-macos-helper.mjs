@@ -253,6 +253,7 @@ if (existsSync(selftestFile)) {
     check(result.screenshotDialogOk === true, `selftest screenshotDialogOk is ${String(result.screenshotDialogOk)}`)
     check(result.noticeOk === true, `selftest noticeOk is ${String(result.noticeOk)}`)
     check(result.pastedImageOk === true, `selftest pastedImageOk is ${String(result.pastedImageOk)}`)
+    check(result.markdownOk === true, `selftest markdownOk is ${String(result.markdownOk)}`)
     check(result.askDialogOk === true, `selftest askDialogOk is ${String(result.askDialogOk)}`)
     check(result.sessionCount === 2, `selftest sessionCount is ${String(result.sessionCount)}`)
     check(result.done === true, `selftest done is ${String(result.done)}`)

@@ -1042,6 +1042,31 @@ final class ResultWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
     }
 
+    // MARK: Self-test hooks
+
+    /// The transcript as currently rendered (Markdown markers already consumed).
+    var selfTestRenderedText: String { textView.string }
+
+    /// Number of distinct table rows laid out in the live transcript.
+    var selfTestTableRowCount: Int {
+        guard let storage = textView.textStorage else { return 0 }
+        var rows = Set<Int>()
+        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            guard let style = value as? NSParagraphStyle else { return }
+            for textBlock in style.textBlocks {
+                if let tableBlock = textBlock as? NSTextTableBlock {
+                    rows.insert(tableBlock.startingRow)
+                }
+            }
+        }
+        return rows.count
+    }
+
+    /// Scroll the transcript to its first line so screenshots show the heading.
+    func selfTestScrollToTop() {
+        textView.scrollToBeginningOfDocument(nil)
+    }
+
     private func buildTranscript() -> NSAttributedString {
         let output = NSMutableAttributedString()
 

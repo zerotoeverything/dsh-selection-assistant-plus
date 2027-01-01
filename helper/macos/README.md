@@ -124,7 +124,7 @@ macOS 27 的 `open --args` 不传参数，因此配置路径走 UserDefaults。h
 | `Sources/ToolbarWindow.swift` | 工具栏、紧凑模式、溢出弹层 |
 | `Sources/ResultWindow.swift` | 统一对话面板（原结果 + 多轮追问）、流式 Markdown/公式、输入框发送、pin、Esc/R/C/Q、缩放重排 |
 | `Sources/NoticeWindow.swift` | 空选区等一次性提示对话框（不持有对话状态） |
-| `Sources/Markdown.swift` | 粗体、行内代码、代码块、列表、LaTeX 公式识别（`$...$`、`$$...$$`、`\(...\)`、`\[...\]`） |
+| `Sources/Markdown.swift` | 标题层级（`#`–`######`）、GitHub 管道表格（`NSTextTable` 单元格/表头/边框/对齐）、嵌套/有序/勾选列表、粗体、行内代码、代码块、分隔线与 LaTeX 公式识别（`$...$`、`$$...$$`、`\(...\)`、`\[...\]`） |
 | `Sources/MathRenderer.swift` | 原生 LaTeX 公式渲染（Unicode 符号、上下标、分式、根号、矩阵/分段函数/对齐环境） |
 | `Sources/Toast.swift` | 复制 Toast |
 | `Sources/State.swift` | helper-state.json |
