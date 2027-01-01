@@ -1,7 +1,7 @@
 {
   "name": "dsh-selection-assistant-plus",
-  "version": "0.3.2",
-  "description": "macOS Plus fork of the DeepSeek Harness selection assistant: unified follow-up dialog, LaTeX math and real Markdown tables/headings, screenshot and pasted-image questions, AI-triggered web search with citations, and automatic long-conversation compression.",
+  "version": "0.3.3",
+  "description": "macOS Plus fork of the DeepSeek Harness selection assistant: unified follow-up dialog, LaTeX math and real Markdown tables/headings, screenshot and pasted-image questions, robust AI web retrieval following DSH defaults with citations, and automatic long-conversation compression.",
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",

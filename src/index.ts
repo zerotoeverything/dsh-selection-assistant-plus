@@ -101,6 +101,7 @@ export function apply(rawCtx: unknown, config: Config = {}): void {
     () => readService<DefaultModelServiceLike>(ctx, 'agentDefaultModel'),
     () => readService<ImageAttachmentServiceLike>(ctx, 'attachments'),
     () => readService<WebServiceLike>(ctx, 'web'),
+    message => logger.info(message),
   )
 
   let actionServer: ActionServer | undefined

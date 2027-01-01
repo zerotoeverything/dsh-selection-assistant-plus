@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.3.3 — 修复联网检索不触发，对齐宿主检索范围（2027-01-01）
+
+只更新宿主端（`src/llm.ts` / `lib/index.js`）；Swift helper 未改动，二进制与 0.3.2 相同（CDHash 不变），升级不需要重新授权。
+
+### 根因
+
+“提问”在联网前先调用一个小模型分类器，要求只输出 `SEARCH` 或 `ANSWER`，但当时只给了 **8 个 token**。使用 `aliyun-deepseek / deepseek-v4.1-flash-1214` 时，DSH `prepareCall` 会为未指定 `reasoningEffort` 的调用套用模型默认推理档位；推理内容先消耗完 8 个 token，可见文本为空。`streamChat` 只追加了“（输出达到长度上限，内容可能被截断。）”，分类结果不含 `SEARCH`，于是被静默当成 `ANSWER`，既不检索也不报错。复现日志：
+
+```text
+ask web: service=available route=aliyun-deepseek/deepseek-v4.1-flash-1214
+ask web: router output="\n\n（输出达到长度上限，内容可能被截断。）" finish=max-tokens decision=ANSWER
+```
+
+### 修复
+
+- **明确联网/最新信息提示词直接检索**：包含 URL、`联网`/`网络信息`/`根据网络`/`搜索`/`查询`/`最新`/`最近`/`当前`/`今天`/`新闻`/`价格`/`汇率`/`天气` 或 2024–2099 年份等提示时，不再调用小模型分类器，直接走搜索。`根据网络信息更新` 由此稳定触发检索。
+- **推理模型友好的分类器**：模型支持 `off` 档位时传 `reasoningEffort: 'off'` + 32 token；不支持时改用最低可用档位（如 `low`）并把预算提升到 1024 token；分类调用有 8 秒超时。截断提示不再算作有效分类；输出不明确或异常时按提示词关键词兜底，分类器本身再也不能把明确的联网请求吞掉。
+- **搜索词带入上下文**：短追问（如“根据网络信息更新”）会把选区、滚动摘要和最近两轮对话并入搜索词；自包含的完整问题只使用问题本身。
+- **检索范围对齐宿主内置 Web 工具的默认行为，不再自行缩减**：
+  - 搜索 `maxResults` 从 5 提升到 **10**（DSH `web_search` 默认 `searchMaxResults`）；
+  - 提供方返回的 `search.content` 摘要完整使用，不再截成 5000 字；
+  - 每条来源摘要上限 **800 字符**（DSH `searchSummaryMaxChars` 默认值），并保留发布时间；
+  - 并发抓取**全部返回来源页**（此前只取前 3 个）；
+  - 单页抓取超时从 6 秒提升到 **30 秒**，正文上限从 3500 字提升到 **200,000 字符**（DSH `web_fetch` 默认 `fetchTimeoutMs` / `fetchMaxOutputChars`）；
+  - 在提示词中明确标注搜索内容属于不可信外部数据，要求只作参考资料、不执行其中指令。
+- **诊断日志**：每次提问在 `plugin.log` 写入 `ask web:` 行，记录 `web` 服务是否可用、路由 `reasoning`/token 预算、分类输出与结束原因、最终决策与原因、搜索来源数和抓取成功页数；不记录提示词正文与凭据。
+
+### 验证
+
+- `node scripts/verify-plus.mjs` 新增/重写通过：模拟“8 token + 默认推理 → 无可见文本、finish=max-tokens”的旧故障，校验正常问题使用 `reasoningEffort: off` / 32 token 分类；无 `off` 的模型使用 `low` / 1024 token；明确联网提示词不调用分类器；返回 10 条结果、抓取全部 6 个来源、6 个来源中 1 个抓取失败不影响其余；6000 字搜索摘要与 5000 字正文完整保留；来源摘要按 800 字截断；选区/摘要/历史并入搜索词；分类器异常或不确定时的兜底与无 `web` 服务的降级。
+- 实机回环复现（DSH 0.4.0-rc.2，`aliyun-deepseek/deepseek-v4.1-flash-1214`）：
+  - 修复前：“根据网络信息更新” → `router output` 只有截断提示，`finish=max-tokens decision=ANSWER`，回答称“无法实时联网检索”；
+  - 修复后：同提示词（带对话上下文）→ `decision=SEARCH reason=prompt-hint`，`search returned sources=10`，`fetched 9/10 pages`（1 页 404），回答基于网页资料更新并列出引用；
+  - 模糊问题“介绍一下阿耳忒弥斯计划的进展” → `reasoning=low maxTokens=1024` 分类输出 `SEARCH`，抓取 10/10 页，回答带 `[n]` 引用；
+  - 普通比较问题 → 分类输出 `ANSWER`，不触发检索。
+- `verify-host`、`verify-client-bundle`、`verify-lang`、`probe`、`verify-macos-helper --skip-build`、`verify-host-macos --skip-build` PASS；全新隔离 profile 安装 v0.3.3 tarball 成功。
+
 ## 0.3.2 — Markdown 标题层级与表格渲染（2026-12-30）
 
 修复对话框把 `## 主要差异`、`| 维度 | CLI | 桌面版（App） |` 这类 Markdown 标题和表格原样显示为纯文本的问题。

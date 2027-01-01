@@ -66,7 +66,7 @@
 
 ## 6. 当前状态
 
-最新发布 0.3.2（2026-12-30，Plus）：Markdown 渲染新增标题层级（`#`–`######`）、GitHub 管道表格（真实 `NSTextTable` 表格、表头底色/边框/对齐）、嵌套/有序/勾选列表和分隔线；修复对话框把 `## 标题` 与 `| 表格 |` 原样输出的问题。基于上游 0.2.6，仅 macOS。验证：helper selftest 含 `markdownOk` 全绿、`verify-host` / `verify-client-bundle` / `verify-plus` / `verify-lang` / `verify-macos-helper --skip-build` PASS。
+最新发布 0.3.3（2027-01-01，Plus，宿主端更新）：修复联网检索不触发——原 8-token 路由在推理模型上仅输出“达到长度上限”提示而被当成 ANSWER；现在明确联网/最新信息提示词直接检索，其余用 `off` 或最低推理档 + 32/1024 token 分类并在超时/异常/不确定时按关键词兜底。检索范围对齐宿主内置 Web 工具默认值：10 条结果、800 字摘要、抓取全部返回来源页、30 秒超时、200k 字符，提供方搜索摘要不截断；追问会把选区/摘要/最近两轮历史并入搜索词，决策写入 `plugin.log` 的 `ask web:`。0.3.3 未重建 helper（二进制与 0.3.2 相同，CDHash 不变）。验证：`verify-plus`、`verify-host`、`verify-client-bundle`、`verify-lang`、`probe`、`verify-macos-helper --skip-build`、`verify-host-macos --skip-build` PASS，真实接口复现由 ANSWER 变为 SEARCH 并抓取网页带引用作答。
 
 ## 7. 参考
 

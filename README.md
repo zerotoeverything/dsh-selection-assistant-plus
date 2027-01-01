@@ -24,7 +24,7 @@ macOS 专属的 DeepSeek Harness 划词助手增强版。它在原版 **0.2.6** 
 | 工具栏“复制” | 复制选中文字 | 改为 **“提问”**：无需选区即可打开空白对话框；有选区时作为可选上下文；原复制快捷键仍在结果窗可用 |
 | 结果窗 | 流式结果窗，可复制/重生成 | **单一对话窗**：原回答与多轮追问在同一份 transcript，输入框常驻；写入图片也只发在当前会话 |
 | 追问上下文 | 无多轮追问 | 多轮历史 + 滚动摘要；上下文超过约 18,000 字符时自动压缩旧轮次，压缩失败则只保留最近轮次 |
-| 联网查询 | 搜索动作打开浏览器 | 提问时由模型自行判断是否检索；需要时用 DSH 的 `ctx.web` 搜索并抓取前 3 个网页，回答用 `[n]` 引用并附参考链接；失败/无结果自动降级为普通回答，没有手动开关 |
+| 联网查询 | 搜索动作打开浏览器 | 提问时由模型自行判断是否检索；需要时按宿主内置 Web 工具的默认范围用 `ctx.web` 搜索并抓取**全部**返回来源页，回答用 `[n]` 引用并附参考链接；失败/无结果自动降级为普通回答，没有手动开关 |
 | 截图与图片 | 仅文本 | **截图提问**（只读最近一张系统截图）与 **对话框 `Cmd+V` 贴图/图片文件**；单条消息最多 4 张、总大小 10 MB；无文字时默认“请描述并分析这张图片。” |
 | Markdown 排版 | 按纯文本/Markdown 源码显示 | 渲染标题层级（`#`–`######`）、GitHub 管道表格（真实单元格、表头底色、边框、对齐）、嵌套/有序/勾选列表、粗体、行内代码、代码块、分隔线和 LaTeX 公式（`$...$`、`$$...$$`、`\(...\)`、`\[...\]`，支持分式、根号、上下标、矩阵、cases 等） |
 | 无选区触发 | 取不到文本时不弹工具栏 | 单独长按 Control 也能弹出工具栏，可直接用“提问”“截图提问”；误点需要文本的动作时弹出“未检测到选取内容，请重试”提示 |
@@ -79,7 +79,7 @@ target: https://github.com/zerotoeverything/dsh-selection-assistant-plus
 dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus
 
 # 方式三：预编译包（GitHub Release，内含 arm64 + x86_64 通用 helper，无需 Xcode）
-dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus/releases/download/v0.3.2/dsh-selection-assistant-plus-0.3.2.tgz
+dsh plugin --profile desktop add https://github.com/zerotoeverything/dsh-selection-assistant-plus/releases/download/v0.3.3/dsh-selection-assistant-plus-0.3.3.tgz
 ```
 
 Plus 版当前通过 GitHub 仓库与 GitHub Release 分发，尚未发布到 npm。源码安装时 `helper/macos/bin` 不在 git 中，首次加载会自动编译 helper（需要 Xcode Command Line Tools）；预编译包已包含 universal helper，无需本地编译。本地开发时可以先克隆仓库，再把克隆目录交给 `install_bundle` 或 `dsh plugin add`，用 `link:` 安装便于改代码。本地卸载、重装与踩坑见 [references/install.md](references/install.md)。
@@ -162,14 +162,15 @@ tccutil reset ListenEvent com.evanliu3594.dsh-selection-assistant.helper
 
 ### 提问（自动联网查询）
 
-点击工具栏的 **提问**，无需先选中文字即可打开空白对话框；有选区时选区会作为可选上下文。输入提示词发送后，宿主先让模型判断是否需要联网：
+点击工具栏的 **提问**，无需先选中文字即可打开空白对话框；有选区时选区会作为可选上下文。输入提示词发送后，宿主先判断是否需要联网：
 
-- 普通问题直接回答；
-- 需要最新或外部信息时，用 DSH 的 `ctx.web` 搜索，并并发抓取前 3 个结果页（单页 6 秒超时、正文截断 3500 字），回答用 `[n]` 标注来源，末尾列出“参考链接”；
-- 提示词里包含 URL 时直接联网；
+- 提示词包含 URL，或明确要求联网/搜索/最新/近期/当前/新闻/价格等实时信息时，直接进入检索，不再依赖小模型分类；
+- 其余问题由模型用极短判断决定是否检索：支持 `off` 档位的模型用 `reasoningEffort: off` 与 32 token 分类；模型不提供 `off` 时改用最低可用档位（如 `low`）并给 1024 token；分类超时（8 秒）、报错或输出不明确时按提示词关键词兜底；
+- 检索范围与 DSH 内置 `web_search`/`web_fetch` 工具的默认值一致：搜索取最多 **10** 条结果，每条来源摘要上限 800 字符；并发抓取**全部返回来源页**，单页超时 **30 秒**，正文上限 **200,000 字符**；提供方返回的搜索摘要（`search.content`）完整保留，不再截成 5000 字；
+- 追问式提示词（如“根据网络信息更新”）会把选区、滚动摘要和最近两轮对话并入搜索词，并为来源编号、以 `[n]` 引用、在末尾列出“参考链接”；
 - 搜索失败、无结果或当前 profile 没有 `web` 服务时，给出一句说明并退回普通回答，不会卡住。
 
-这里没有单独的“联网查询”开关，是否检索由模型根据提示词决定。
+这里没有单独的“联网查询”开关，是否检索由模型根据提示词决定。每次提问的联网决策（服务是否可用、路由 `reasoning`/预算、路由输出、搜索来源数、抓取成功数）会写入 `plugin.log` 的 `ask web:` 行，不记录提示词正文。
 
 ### 截图提问与贴图
 
@@ -233,7 +234,7 @@ tccutil reset ListenEvent com.evanliu3594.dsh-selection-assistant.helper
 - 设置页路由只挂在 DSH 自己的 web 服务上，同源、无 CORS 头。
 - 助手进程从插件目录运行，日志不含剪贴板内容。
 - macOS 不申请屏幕录制、全盘访问或 Apple Events。服务菜单入口不需要 TCC 权限；长按 Control 在 27.3 上使用「系统与 App 保护覆盖（选取 App）」和「输入监控」，27.2 及以前只使用「辅助功能」。
-- 联网检索只在模型判断需要时发生；检索内容来自配置的 DSH Web 搜索服务与前 3 个结果页，不建立持久索引或缓存。回答里按 `[n]` 标注来源并附参考链接。
+- 联网检索只在判断需要时发生；检索内容来自配置的 DSH Web 搜索服务与全部返回来源页（沿用宿主 Web 工具默认上限），不建立持久索引或缓存。回答里按 `[n]` 标注来源并附参考链接。
 - 截图读取只访问系统截图目录、桌面中系统命名的截图文件或剪贴板图片；贴图只处理用户在输入框主动粘贴的图片。二者都不会写入磁盘或后台上传，发送时经回环服务交给宿主。
 - 所有对话、摘要、缩略图和原图随窗口销毁；会话结束调用堆释放，历史里只保留缩略图而不是全分辨率解码图。
 
@@ -265,10 +266,10 @@ tccutil reset ListenEvent com.evanliu3594.dsh-selection-assistant.helper
 | 提问没有联网 | 先确认当前 profile 的 `web` 服务可用；模型判断不需要联网，或提示词本身不需要外部信息时不会搜索。提示词包含 `https://` 时会直接联网。搜索失败/无结果会降级为普通回答并显示提示 |
 | 贴图没有反应 | 先聚焦输入框再按 `Cmd+V`；只接受 PNG/JPEG/WebP/GIF 图片或图片文件，单条最多 4 张、总大小 10 MB。超过上限会拒绝发送 |
 | 截图提问提示找不到截图 | 它只读取最近一张系统截图，不会实时截屏。先按系统截图快捷键把截图放到剪贴板，或保存到系统截图目录/桌面后再试 |
-| macOS 27.3 状态卡提示未授权 | 打开「系统与 App 保护覆盖」，添加 `SelectionAssistant` 并选「选取 App」，只勾选需要的 App；再到「输入监控」允许它，点「重启助手」。0.2.6 起不再自动弹授权框，Plus 0.3.2 相同 |
+| macOS 27.3 状态卡提示未授权 | 打开「系统与 App 保护覆盖」，添加 `SelectionAssistant` 并选「选取 App」，只勾选需要的 App；再到「输入监控」允许它，点「重启助手」。0.2.6 起不再自动弹授权框，Plus 0.3.3 相同 |
 | macOS 27.3 长按 Control 没反应 | 在「系统与 App 保护覆盖 → 选取 App」里加入当前 App；再确认「输入监控」里已允许 `SelectionAssistant`，然后点「重启助手」。也可以改用服务菜单入口 |
 | macOS 27.2 及以前提示「需要辅助功能权限」 | 点「重新授权」，按系统弹窗打开系统设置并打开 SelectionAssistant 开关；仍失败时点「打开辅助功能设置」手动添加 app，或重启助手 |
-| 每次启动 DSH 都弹辅助功能提示（27.2 及以前） | 0.2.6 起每个新 cdhash 只自动请求一次（授权前）；授权后不应再弹。反复弹时确认 helper app 已是 0.3.2，并检查是否设置了 `DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1` 导致重复重建 |
+| 每次启动 DSH 都弹辅助功能提示（27.2 及以前） | 0.2.6 起每个新 cdhash 只自动请求一次（授权前）；授权后不应再弹。反复弹时确认 helper app 已是 0.3.3，并检查是否设置了 `DSH_SELECTION_ASSISTANT_REBUILD_HELPER=1` 导致重复重建 |
 | macOS 状态卡提示无法构建助手 | 运行 `xcode-select --install`，装完点「重启助手」；或手动运行 `sh scripts/build-macos-helper.sh` 看编译错误 |
 | 状态卡为「错误」，助手 15 秒未就绪 | 设置 → 高级 → 查看日志；读数据目录下的 `helper.log` |
 | 长按没有反应 | 确认 DSH 正在运行、助手状态为「运行中」；macOS 27.3 确认当前 App 已加入「选取 App」并允许输入监控，27.2 及以前确认辅助功能已授权 |

@@ -86,12 +86,19 @@ assert.match(visionPrompt.user, /摘要A/)
 assert.match(visionPrompt.user, /旧问/)
 assert.match(visionPrompt.user, /结合原文解释这两张图/)
 
-// --- LlmBridge Ask: quick answer, auto web search, forced URL, fallback ---
+// --- LlmBridge Ask: web decision, host-normal retrieval and fallbacks ---
 let routerDecision = 'ANSWER'
+let routerEmpty = false
+let routerThrow = false
+let reasoningOffered = ['off', 'low', 'medium', 'high']
 let webFail = false
 let webEmpty = false
+let webTruncated = false
+let fetchFailUrl = ''
 const calls = []
 const webCalls = []
+const LONG_CONTENT = `搜索摘要内容${'S'.repeat(6000)}`
+const LONG_PAGE = 'P'.repeat(5000)
 const service = {
   listProviders() {
     return []
@@ -100,13 +107,37 @@ const service = {
     return []
   },
   async resolveModelInfo() {
-    return { inputModalities: ['text', 'image'] }
+    if (reasoningOffered === null) return { inputModalities: ['text', 'image'] }
+    return {
+      inputModalities: ['text', 'image'],
+      reasoning: {
+        efforts: reasoningOffered.map(id => ({ id })),
+        defaultEffort: 'medium',
+      },
+    }
   },
   stream(options) {
     calls.push(options)
-    const isRouter = options.maxTokens === 8
+    // runAsk's router call uses a small budget; the final answer uses 16384.
+    const isRouter = options.maxTokens !== undefined && options.maxTokens <= 1024
     return (async function* () {
-      yield { type: 'text-delta', text: isRouter ? routerDecision : '最终回答' }
+      if (isRouter) {
+        if (routerThrow) throw new Error('router down')
+        // Reproduce the reasoning-model failure: a tiny budget with default
+        // reasoning produces no visible text and finishes on max-tokens.
+        if (reasoningOffered !== null && options.reasoningEffort !== 'off' && options.maxTokens < 512) {
+          yield { type: 'finish', reason: { kind: 'max-tokens' } }
+          return
+        }
+        if (routerEmpty) {
+          yield { type: 'finish', reason: { kind: 'stop' } }
+          return
+        }
+        yield { type: 'text-delta', text: routerDecision }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+        return
+      }
+      yield { type: 'text-delta', text: '最终回答' }
       yield { type: 'finish', reason: { kind: 'stop' } }
     })()
   },
@@ -131,22 +162,28 @@ const web = {
     if (webFail) throw new Error('search down')
     if (webEmpty) return { content: '', sources: [], truncated: false }
     return {
-      content: '搜索摘要内容',
+      content: LONG_CONTENT,
       sources: [
-        { url: 'https://a.example/1', title: 'A', snippet: 'A snippet' },
-        { url: 'https://b.example/2', title: 'B' },
-        { url: 'https://c.example/3', title: 'C' },
-        { url: 'https://d.example/4', title: 'D' },
+        { url: 'https://a.example/1', title: 'A', summary: `A summary ${'x'.repeat(1200)}`, snippet: 'A snippet', publishedAt: '2027-01-01' },
+        { url: 'https://b.example/2', title: 'B', snippet: 'B snippet' },
+        { url: 'https://c.example/3', title: 'C', snippet: 'C snippet' },
+        { url: 'https://d.example/4', title: 'D', snippet: 'D snippet' },
+        { url: 'https://e.example/5', snippet: 'E snippet' },
+        { url: 'https://f.example/6', title: 'F', summary: 'F summary' },
       ],
-      truncated: false,
+      truncated: webTruncated,
     }
   },
   async fetch(request) {
     webCalls.push({ kind: 'fetch', url: request.url })
+    if (fetchFailUrl !== '' && request.url === fetchFailUrl) throw new Error('fetch failed')
     return {
       url: request.url,
       statusCode: 200,
-      body: { kind: 'html', content: `<html><body><script>bad()</script><p>Page text ${request.url}</p></body></html>` },
+      body: {
+        kind: 'html',
+        content: `<html><body><script>bad()</script><h1>Title ${request.url}</h1><p>${LONG_PAGE} Page text ${request.url} <a href="x">link</a></p></body></html>`,
+      },
       truncated: false,
     }
   },
@@ -163,33 +200,145 @@ async function collect(bridge, request) {
   return output
 }
 
-// Local answer: router + answer, no web calls.
+// 1. Normal question: router runs with reasoning off and a usable budget,
+// then the final answer runs with the user's normal route.
 routerDecision = 'ANSWER'
 webCalls.length = 0
 calls.length = 0
 assert.equal(await collect(bridgeWithWeb, { prompt: '什么是哈希表？' }), '最终回答')
 assert.equal(calls.length, 2)
-assert.equal(calls[0].maxTokens, 8)
+assert.equal(calls[0].maxTokens, 32)
+assert.equal(calls[0].reasoningEffort, 'off')
+assert.match(calls[0].system, /只输出 SEARCH/)
 assert.equal(calls[1].maxTokens, 16384)
+assert.equal(calls[1].reasoningEffort, undefined)
 assert.equal(webCalls.length, 0)
+assert.doesNotMatch(JSON.stringify(calls[1].messages), /参考资料/)
 
-// Web decision: 1 search + at most 3 fetches + one answer call.
+// 2. Explicit web/recency prompt ("今天有什么新闻？") triggers retrieval directly
+// with host-normal breadth: 10 max results, every returned source fetched, long
+// provider content / page text kept, and summaries capped at the host's 800 chars.
+webCalls.length = 0
+calls.length = 0
+fetchFailUrl = 'https://c.example/3'
+webTruncated = true
+assert.equal(await collect(bridgeWithWeb, { prompt: '今天有什么新闻？' }), '最终回答')
+fetchFailUrl = ''
+webTruncated = false
+assert.equal(calls.length, 1, 'hinted prompt should skip the router call')
+assert.equal(calls[0].maxTokens, 16384)
+const searchCall = webCalls.find(call => call.kind === 'search')
+assert.ok(searchCall)
+assert.equal(searchCall.maxResults, 10)
+assert.equal(searchCall.llmProvider, 'p')
+const fetchCalls = webCalls.filter(call => call.kind === 'fetch')
+assert.equal(fetchCalls.length, 6, 'all returned sources should be fetched, not just the first 3')
+assert.deepEqual(
+  fetchCalls.map(call => call.url).sort(),
+  ['https://a.example/1', 'https://b.example/2', 'https://c.example/3', 'https://d.example/4', 'https://e.example/5', 'https://f.example/6'],
+)
+const webPrompt = JSON.stringify(calls[0].messages)
+assert.match(webPrompt, /不可信数据/)
+assert.match(webPrompt, /参考资料/)
+assert.match(webPrompt, /参考链接/)
+assert.ok(webPrompt.includes('S'.repeat(6000)), 'provider search content must not be clipped to 5000 chars')
+assert.ok(webPrompt.includes('P'.repeat(5000)), 'fetched page text must not be clipped to 3500 chars')
+assert.ok(webPrompt.includes('Page text https://a.example/1'), 'page text for the first source is missing')
+assert.ok(webPrompt.includes('Page text https://f.example/6'), 'page text for the last source is missing')
+assert.ok(!webPrompt.includes('bad()'), 'script content should be stripped')
+assert.ok(!webPrompt.includes('x'.repeat(900)), 'source summaries should follow the host 800-char cap')
+assert.match(webPrompt, /发布于|发布时间：2027-01-01/)
+assert.match(webPrompt, /搜索服务将来源列表限制为 6 条/)
+assert.match(webPrompt, /\[5\] e\.example/)
+assert.match(webPrompt, /Title https:\/\/a\.example\/1/)
+
+// 3. A short follow-up gets its search query from selection/summary/history.
+webCalls.length = 0
+calls.length = 0
+assert.equal(await collect(bridgeWithWeb, {
+  prompt: '根据网络信息更新',
+  text: '实际主题：向量数据库',
+  history: [
+    { role: 'user', content: '比较关系型数据库和文档数据库' },
+    { role: 'assistant', content: '旧回答里提到的对比内容' },
+  ],
+  summary: '滚动摘要里的关键主题',
+}), '最终回答')
+assert.equal(calls.length, 1, '根据网络信息更新 must trigger retrieval, not just answer')
+assert.equal(webCalls.filter(call => call.kind === 'search').length, 1)
+const contextualQuery = webCalls[0].query
+assert.match(contextualQuery, /根据网络信息更新/)
+assert.match(contextualQuery, /实际主题：向量数据库/)
+assert.match(contextualQuery, /滚动摘要里的关键主题/)
+assert.match(contextualQuery, /比较关系型数据库和文档数据库/)
+assert.match(contextualQuery, /旧回答里提到的对比内容/)
+assert.equal(webCalls.filter(call => call.kind === 'fetch').length, 6)
+
+// 4. Ambiguous prompt: router decides SEARCH with reasoning off.
 routerDecision = 'SEARCH'
 webCalls.length = 0
 calls.length = 0
-assert.equal(await collect(bridgeWithWeb, { prompt: '今天有什么新闻？' }), '最终回答')
+assert.equal(await collect(bridgeWithWeb, { prompt: '比较关系型数据库和文档数据库' }), '最终回答')
 assert.equal(calls.length, 2)
+assert.equal(calls[0].reasoningEffort, 'off')
+assert.equal(calls[0].maxTokens, 32)
+assert.equal(calls[1].reasoningEffort, undefined)
 assert.equal(webCalls.filter(call => call.kind === 'search').length, 1)
-assert.equal(webCalls.filter(call => call.kind === 'fetch').length, 3)
-assert.equal(webCalls[0].maxResults, 5)
-assert.equal(webCalls[0].llmProvider, 'p')
-const webPrompt = JSON.stringify(calls[1].messages)
-assert.match(webPrompt, /参考资料/)
-assert.match(webPrompt, /参考链接/)
-assert.match(webPrompt, /Page text https:\/\/a\.example\/1/)
-assert.ok(!webPrompt.includes('bad()'), 'script content should be stripped')
+assert.equal(webCalls.filter(call => call.kind === 'fetch').length, 6)
 
-// URL in the prompt forces web retrieval without a router call.
+// 5. Router says ANSWER: no search, exactly one router call plus the answer.
+routerDecision = 'ANSWER'
+webCalls.length = 0
+calls.length = 0
+assert.equal(await collect(bridgeWithWeb, { prompt: '什么是哈希表？' }), '最终回答')
+assert.equal(calls.length, 2)
+assert.equal(webCalls.length, 0)
+
+// 6. Router inconclusive (empty / truncated without decision) on an ambiguous
+// prompt falls back to no search instead of searching everything.
+routerEmpty = true
+webCalls.length = 0
+calls.length = 0
+assert.equal(await collect(bridgeWithWeb, { prompt: '什么是哈希表？' }), '最终回答')
+assert.equal(calls.length, 2)
+assert.equal(webCalls.length, 0)
+routerEmpty = false
+
+// 7. Router error: the hint still decides. "根据网络信息更新" bypasses the
+// router altogether, so a broken router cannot suppress it.
+routerThrow = true
+webCalls.length = 0
+calls.length = 0
+assert.equal(await collect(bridgeWithWeb, { prompt: '根据网络信息更新', summary: '主题：DeepSeek Harness 最新版本' }), '最终回答')
+assert.equal(webCalls.filter(call => call.kind === 'search').length, 1)
+assert.equal(webCalls.filter(call => call.kind === 'fetch').length, 6)
+routerThrow = false
+
+// 8. Model without an 'off' level: the router keeps the default reasoning
+// profile's lowest declared level (low) plus a large enough budget (1024
+// tokens), and still decides.
+reasoningOffered = ['low', 'medium', 'high']
+routerDecision = 'SEARCH'
+webCalls.length = 0
+calls.length = 0
+assert.equal(await collect(bridgeWithWeb, { prompt: '比较关系型数据库和文档数据库' }), '最终回答')
+assert.equal(calls.length, 2)
+assert.equal(calls[0].maxTokens, 1024)
+assert.equal(calls[0].reasoningEffort, 'low')
+assert.equal(webCalls.filter(call => call.kind === 'search').length, 1)
+reasoningOffered = ['off', 'low', 'medium', 'high']
+
+// 9. A model without reasoning metadata uses a modest routing budget.
+reasoningOffered = null
+webCalls.length = 0
+calls.length = 0
+assert.equal(await collect(bridgeWithWeb, { prompt: '比较关系型数据库和文档数据库' }), '最终回答')
+assert.equal(calls[0].maxTokens, 32)
+assert.equal(calls[0].reasoningEffort, undefined)
+assert.equal(webCalls.filter(call => call.kind === 'search').length, 1)
+reasoningOffered = ['off', 'low', 'medium', 'high']
+
+// 10. URL in the prompt forces web retrieval without a router call.
 routerDecision = 'ANSWER'
 webCalls.length = 0
 calls.length = 0
@@ -198,24 +347,26 @@ assert.equal(calls.length, 1)
 assert.equal(calls[0].maxTokens, 16384)
 assert.equal(webCalls.filter(call => call.kind === 'search').length, 1)
 
-// Search failure falls back to a plain answer with a notice.
+// 11. Search failure falls back to a plain answer with a notice.
 routerDecision = 'SEARCH'
 webFail = true
+webCalls.length = 0
 calls.length = 0
 const failed = await collect(bridgeWithWeb, { prompt: '查一下天气' })
 assert.match(failed, /联网搜索失败/)
 assert.match(failed, /最终回答/)
-assert.equal(calls.length, 2)
+assert.equal(calls.length, 1)
+assert.equal(webCalls.filter(call => call.kind === 'search').length, 1)
 webFail = false
 
-// No result falls back too.
+// 12. No result falls back too.
 webEmpty = true
 const empty = await collect(bridgeWithWeb, { prompt: '查一下天气' })
 assert.match(empty, /没有检索到相关网页结果/)
 assert.match(empty, /最终回答/)
 webEmpty = false
 
-// Without a web service: plain answer only, no router call.
+// 13. Without a web service: plain answer only, no router call.
 calls.length = 0
 assert.equal(await collect(bridgeNoWeb, { prompt: '什么是哈希表？' }), '最终回答')
 assert.equal(calls.length, 1)
@@ -266,7 +417,7 @@ const server = new ActionServer({
   dataDir,
   logPath: join(dataDir, 'helper.log'),
   pluginLogPath: join(dataDir, 'plugin.log'),
-  version: '0.3.2-test',
+  version: '0.3.3-test',
   settings: store,
   llm: bridgeWithWeb,
   helper: helperStub,
